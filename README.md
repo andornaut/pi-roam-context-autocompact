@@ -1,5 +1,8 @@
 # pi-roam-context-autocompact
 
+[![Test](https://github.com/andornaut/pi-roam-context-autocompact/actions/workflows/test.yml/badge.svg?branch=main&event=push)](https://github.com/andornaut/pi-roam-context-autocompact/actions/workflows/test.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/license/MIT)
+
 Keep model contexts from growing too large with catalog-aware, advisory compaction. Large context windows start background compaction around **512 KiB** and retain a later blocking threshold around **768 KiB** by default. Smaller windows scale both thresholds down.
 
 ## Behavior
@@ -43,21 +46,21 @@ Each field saves on blur. The background target must be smaller than the blockin
 
 These are advisory estimates, not a hard context-size cap. Provider token counts and Pi's estimates can differ.
 
+## Requirements
+
+- Pi Roam `^1.11.0`
+- Durable generation and compaction hooks with runtime model metadata
+- Node.js `26.15.1` or later for development
+
 ## Installation
 
-Install from a local checkout:
-
-```bash
-pi-roam plugin install <folder>
-```
-
-When published, install from the repository:
+With Pi Roam running, install the plugin from this repository. The command asks for confirmation; noninteractive use requires `--yes`:
 
 ```bash
 pi-roam plugin install git:github.com/andornaut/pi-roam-context-autocompact
 ```
 
-Apply the plugin if the Plugins page requests it. Restart Pi Roam if requested; a foreground server started with `pi-roam server` must be restarted by its operator.
+Restart Pi Roam if the Plugins page requests it. A foreground server started with `pi-roam server` must be restarted by its operator.
 
 ## Privacy and safety
 
@@ -69,17 +72,16 @@ The first request after a worker reload learns the runtime catalog. Until then, 
 
 ## Developing
 
-Node.js `26.15.1` or later is required.
+Checks require Make, Bash, Git, GNU coreutils/findutils and Docker. CI uses Docker `29.10.2`. The [container check contract](./docs/container-checks.md) defines command direction, isolation, image choice and ownership.
 
 ```bash
-npm ci --ignore-scripts
-npm run format
-npm run check
-npm test
-npm run test:page
+make check  # Static checks, all tests, markdownlint, ShellCheck and package dry run
+make lint   # Static checks, markdownlint and ShellCheck
+make test   # Unit and browser tests
+make build  # Package dry run
 ```
 
-The tests cover large and small context windows, default and custom targets, threshold ordering and validation, exact runtime provider/model keys, atomic server updates, live worker refreshes, catalog removal, worker hook wiring, and the Settings form.
+The full gate runs in isolated containers with a read-only public source view and writable container copy. Artifacts remain in scratch. The tests cover large and small context windows, default and custom targets, threshold ordering and validation, exact runtime provider/model keys, atomic server updates, live worker refreshes, catalog removal, worker hook wiring, and the Settings form.
 
 Source | Purpose
 --- | ---
@@ -97,6 +99,10 @@ Source | Purpose
 `test/settings.test.ts` | Server defaults, updates and validation tests
 `test/worker.test.ts` | Worker contribution, hook and live-watch tests
 `test/compaction-settings.test.tsx` | Settings form page tests
+`tests/container/stock` | Canonical container isolation and cleanup
+`tests/container/check-stock` | Make-target entry point
+`tests/container/checks` | Project-owned check commands
+`tests/container/markdown` | Frozen markdownlint invocation
 
 ## License
 

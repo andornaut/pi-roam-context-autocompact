@@ -12,3 +12,5 @@
 - A seeded **Compaction thresholds** Settings thing with editable background (512 KiB) and blocking (768 KiB) targets.
 - Atomic server validation, live worker recomputation and a two-field Settings form.
 - MIT licensing, publication metadata, documentation, CI and policy, server, worker and page tests.
+- Canonical Make and container checks with frozen Markdown tools.
+- Raise the minimum Pi Roam version to 1.11.0.
