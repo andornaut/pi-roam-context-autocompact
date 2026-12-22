@@ -72,7 +72,7 @@ The first request after a worker reload learns the runtime catalog. Until then, 
 
 ## Developing
 
-Checks require Make, Bash, Git, GNU coreutils/findutils and Docker. CI uses Docker `29.10.2`. The [container check contract](./docs/container-checks.md) defines command direction, isolation, image choice and ownership.
+Requires Node.js `26.15.1` or later, Make, Bash, Git, GNU coreutils/findutils and Docker. CI uses Docker `29.10.2`. Container checks follow the [container check contract](./docs/container-checks.md).
 
 ```bash
 make check  # Static checks, all tests, markdownlint, ShellCheck and package dry run
@@ -81,28 +81,15 @@ make test   # Unit and browser tests
 make build  # Package dry run
 ```
 
-The full gate runs in isolated containers with a read-only public source view and writable container copy. Artifacts remain in scratch. The tests cover large and small context windows, default and custom targets, threshold ordering and validation, exact runtime provider/model keys, atomic server updates, live worker refreshes, catalog removal, worker hook wiring, and the Settings form.
+For host-side checks without containers:
 
-Source | Purpose
---- | ---
-`policy.ts` | Pure threshold calculation and policy constants
-`catalog.ts` | Live runtime-model catalog and compaction settings
-`contract.ts` | The seeded Settings kind's schema, ticks and method
-`server.ts` | Atomic threshold storage and validation
-`worker.ts` | Settings contribution, live watches and Durable catalog-refresh hooks
-`compaction-settings.tsx` | The two-field Settings form
-`web.tsx` | The Settings thing's page registration
-`messages.ts` | Settings and form texts
-`plugin.ts` | The plugin's name maker
-`test/policy.test.ts` | Pure policy tests
-`test/catalog.test.ts` | Catalog and target-change tests
-`test/settings.test.ts` | Server defaults, updates and validation tests
-`test/worker.test.ts` | Worker contribution, hook and live-watch tests
-`test/compaction-settings.test.tsx` | Settings form page tests
-`tests/container/stock` | Canonical container isolation and cleanup
-`tests/container/check-stock` | Make-target entry point
-`tests/container/checks` | Project-owned check commands
-`tests/container/markdown` | Frozen markdownlint invocation
+```bash
+npm install --ignore-scripts
+npm run format
+npm run check
+npm test
+npm run test:page
+```
 
 ## License
 
