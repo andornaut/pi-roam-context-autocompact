@@ -1,57 +1,61 @@
 {
-	"name": "@andornaut/pi-roam-context-autocompact",
-	"version": "0.1.0",
-	"description": "Keep model contexts bounded with catalog-aware background compaction at a soft target and a later hard threshold.",
-	"license": "MIT",
-	"repository": {
-		"type": "git",
-		"url": "git+https://github.com/andornaut/pi-roam-context-autocompact.git"
-	},
-	"bugs": {
-		"url": "https://github.com/andornaut/pi-roam-context-autocompact/issues"
-	},
-	"homepage": "https://github.com/andornaut/pi-roam-context-autocompact#readme",
-	"keywords": [
-		"pi-roam",
-		"plugin",
-		"compaction",
-		"context",
-		"llm"
-	],
-	"type": "module",
-	"exports": {
-		"./contract": "./contract.ts"
-	},
-	"files": [
-		"*.ts",
-		"*.tsx",
-		"plugin.json",
-		"README.md",
-		"CHANGELOG.md",
-		"LICENSE"
-	],
-	"engines": {
-		"node": ">=26.15.1"
-	},
-	"peerDependencies": {
-		"@earendil-works/pi-roam": "^1.11.0"
-	},
-	"devDependencies": {
-		"@earendil-works/pi-roam": "1.11.0",
-		"@biomejs/biome": "2.3.5",
-		"@testing-library/dom": "10.4.2",
-		"@testing-library/user-event": "14.6.14",
-		"@types/node": "22.19.19",
-		"jsdom": "31.0.1",
-		"typescript": "7.1.1-rc"
-	},
-	"overrides": {
-		"semver": "7.8.6"
-	},
-	"scripts": {
-		"format": "biome check --write .",
-		"check": "tsc -p . && biome check --error-on-warnings . && pi-roam plugin check .",
-		"test": "node --disable-warning=ExperimentalWarning --import @earendil-works/pi-roam/v1/testing/register --test --test-timeout=120000 \"test/*.test.ts\"",
-		"test:page": "node --disable-warning=ExperimentalWarning --import @earendil-works/pi-roam/v1/testing/page --test --test-timeout=120000 --test-force-exit \"test/*.test.tsx\""
-	}
+  "name": "@andornaut/pi-roam-context-autocompact",
+  "version": "0.1.0",
+  "description": "Keep model contexts bounded with catalog-aware background compaction at a soft target and a later hard threshold.",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/andornaut/pi-roam-context-autocompact.git"
+  },
+  "bugs": {
+    "url": "https://github.com/andornaut/pi-roam-context-autocompact/issues"
+  },
+  "homepage": "https://github.com/andornaut/pi-roam-context-autocompact#readme",
+  "keywords": [
+    "pi-roam",
+    "plugin",
+    "compaction",
+    "context",
+    "llm"
+  ],
+  "type": "module",
+  "exports": {
+    "./contract": "./contract.ts"
+  },
+  "files": [
+    "*.ts",
+    "*.tsx",
+    "plugin.json",
+    "README.md",
+    "CHANGELOG.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=26.15.1"
+  },
+  "peerDependencies": {
+    "@earendil-works/pi-roam": "^1.11.0"
+  },
+  "devDependencies": {
+    "@earendil-works/pi-roam": "1.11.0",
+    "@biomejs/biome": "2.3.5",
+    "@testing-library/dom": "10.4.2",
+    "@testing-library/user-event": "14.6.14",
+    "@types/node": "22.19.19",
+    "jsdom": "31.0.1",
+    "typescript": "7.1.1-rc",
+    "husky": "9.1.7",
+    "lint-staged": "17.7.0",
+    "prettier": "3.10.3"
+  },
+  "overrides": {
+    "semver": "7.8.6"
+  },
+  "scripts": {
+    "format": "prettier --write . && biome check --write .",
+    "check": "tsc -p . && prettier --check . && biome check --error-on-warnings . && pi-roam plugin check .",
+    "test": "node --disable-warning=ExperimentalWarning --import @earendil-works/pi-roam/v1/testing/register --test --test-timeout=120000 \"test/*.test.ts\"",
+    "test:page": "node --disable-warning=ExperimentalWarning --import @earendil-works/pi-roam/v1/testing/page --test --test-timeout=120000 --test-force-exit \"test/*.test.tsx\"",
+    "prepare": "husky"
+  }
 }

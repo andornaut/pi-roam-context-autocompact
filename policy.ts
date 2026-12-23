@@ -24,24 +24,24 @@ const MIN_KEEP_RECENT = 1024;
 
 /** The two user-editable targets, in tokens. */
 export type PolicyThresholds = {
-	readonly softTargetTokens: number;
-	readonly hardTargetTokens: number;
+  readonly softTargetTokens: number;
+  readonly hardTargetTokens: number;
 };
 
 /** The policy's original targets, preserved when a user has not changed Settings. */
 export const DEFAULT_THRESHOLDS: Readonly<PolicyThresholds> = Object.freeze({
-	softTargetTokens: SOFT_TARGET_TOKENS,
-	hardTargetTokens: HARD_TARGET_TOKENS,
+  softTargetTokens: SOFT_TARGET_TOKENS,
+  hardTargetTokens: HARD_TARGET_TOKENS,
 });
 
 /** Whether a pair can provide distinct background and blocking thresholds. */
 export function validThresholds(thresholds: PolicyThresholds): boolean {
-	return (
-		Number.isSafeInteger(thresholds.softTargetTokens) &&
-		Number.isSafeInteger(thresholds.hardTargetTokens) &&
-		thresholds.softTargetTokens > 0 &&
-		thresholds.hardTargetTokens > thresholds.softTargetTokens
-	);
+  return (
+    Number.isSafeInteger(thresholds.softTargetTokens) &&
+    Number.isSafeInteger(thresholds.hardTargetTokens) &&
+    thresholds.softTargetTokens > 0 &&
+    thresholds.hardTargetTokens > thresholds.softTargetTokens
+  );
 }
 
 /**
@@ -50,23 +50,34 @@ export function validThresholds(thresholds: PolicyThresholds): boolean {
  * tiny windows and invalid target pairs return `undefined`, leaving Durable's defaults in force.
  */
 export function policyForContext(
-	contextWindow: number,
-	thresholds: PolicyThresholds = DEFAULT_THRESHOLDS,
+  contextWindow: number,
+  thresholds: PolicyThresholds = DEFAULT_THRESHOLDS,
 ): CompactionPolicy | undefined {
-	if (!Number.isFinite(contextWindow) || !validThresholds(thresholds)) return undefined;
-	const window = Math.floor(contextWindow);
-	if (window < MIN_CONTEXT_WINDOW) return undefined;
+  if (!Number.isFinite(contextWindow) || !validThresholds(thresholds))
+    return undefined;
+  const window = Math.floor(contextWindow);
+  if (window < MIN_CONTEXT_WINDOW) return undefined;
 
-	const fraction = Math.floor(window * CONTEXT_FRACTION);
-	const answerReserve = Math.min(DEFAULT_RESERVE_TOKENS, Math.max(MIN_ANSWER_RESERVE, fraction));
-	const hard = Math.min(thresholds.hardTargetTokens, window - answerReserve);
-	const soft = Math.min(thresholds.softTargetTokens, Math.floor(window * SMALL_CONTEXT_SOFT_RATIO), hard);
-	const keepRecent = Math.min(DEFAULT_KEEP_RECENT_TOKENS, Math.max(MIN_KEEP_RECENT, fraction));
+  const fraction = Math.floor(window * CONTEXT_FRACTION);
+  const answerReserve = Math.min(
+    DEFAULT_RESERVE_TOKENS,
+    Math.max(MIN_ANSWER_RESERVE, fraction),
+  );
+  const hard = Math.min(thresholds.hardTargetTokens, window - answerReserve);
+  const soft = Math.min(
+    thresholds.softTargetTokens,
+    Math.floor(window * SMALL_CONTEXT_SOFT_RATIO),
+    hard,
+  );
+  const keepRecent = Math.min(
+    DEFAULT_KEEP_RECENT_TOKENS,
+    Math.max(MIN_KEEP_RECENT, fraction),
+  );
 
-	return {
-		enabled: true,
-		reserveTokens: Math.max(0, window - hard),
-		keepRecentTokens: keepRecent,
-		backgroundTokens: Math.max(0, hard - soft),
-	};
+  return {
+    enabled: true,
+    reserveTokens: Math.max(0, window - hard),
+    keepRecentTokens: keepRecent,
+    backgroundTokens: Math.max(0, hard - soft),
+  };
 }

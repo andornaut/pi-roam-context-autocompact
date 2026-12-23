@@ -1,7 +1,7 @@
 {
-	"$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json",
-	"name": "pi-roam-context-autocompact",
-	"version": "0.1.0",
-	"title": "pi-roam-context-autocompact",
-	"description": "Keep model contexts bounded with catalog-aware background compaction at a soft target and a later hard threshold."
+  "$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json",
+  "name": "pi-roam-context-autocompact",
+  "version": "0.1.0",
+  "title": "pi-roam-context-autocompact",
+  "description": "Keep model contexts bounded with catalog-aware background compaction at a soft target and a later hard threshold."
 }

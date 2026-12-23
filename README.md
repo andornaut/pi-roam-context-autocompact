@@ -16,13 +16,13 @@ Keep model contexts from growing too large with catalog-aware, advisory compacti
 
 For a model with a **1,048,576-token** context window, the default policy is:
 
-| Setting | Value | Effect |
-| --- | ---: | --- |
-| Soft background target | 524,288 tokens | Background compaction starts above 512 KiB |
-| Blocking threshold | 786,432 tokens | Blocking compaction starts above 768 KiB |
-| `reserveTokens` | 262,144 | Context window minus the blocking threshold |
-| `backgroundTokens` | 262,144 | Distance between blocking and background thresholds |
-| `keepRecentTokens` | 20,000 | Recent context kept verbatim |
+| Setting                |          Value | Effect                                              |
+| ---------------------- | -------------: | --------------------------------------------------- |
+| Soft background target | 524,288 tokens | Background compaction starts above 512 KiB          |
+| Blocking threshold     | 786,432 tokens | Blocking compaction starts above 768 KiB            |
+| `reserveTokens`        |        262,144 | Context window minus the blocking threshold         |
+| `backgroundTokens`     |        262,144 | Distance between blocking and background thresholds |
+| `keepRecentTokens`     |         20,000 | Recent context kept verbatim                        |
 
 The general calculation, using the configured background target `B` and blocking threshold `H`, is:
 
@@ -85,6 +85,7 @@ For host-side checks without containers:
 
 ```bash
 npm install --ignore-scripts
+npx husky
 npm run format
 npm run check
 npm test

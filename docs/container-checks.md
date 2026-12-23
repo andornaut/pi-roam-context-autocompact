@@ -6,23 +6,23 @@ The Make/container convention follows `github-config-drift`. Each repository own
 
 `make check` is the required Make target. It runs the complete verification gate in containers and fails when a check fails. Additional targets are project-owned:
 
-| Target | Checks |
-| --- | --- |
+| Target       | Checks                                                                              |
+| ------------ | ----------------------------------------------------------------------------------- |
 | `make check` | Static checks, unit and browser tests, markdownlint, ShellCheck and package dry run |
-| `make lint` | Static checks, markdownlint and ShellCheck |
-| `make test` | Unit, protocol and browser tests |
-| `make build` | Package dry run |
+| `make lint`  | Static checks, markdownlint and ShellCheck                                          |
+| `make test`  | Unit, protocol and browser tests                                                    |
+| `make build` | Package dry run                                                                     |
 
 ## CI
 
 A suitable prebuilt image exists, so CI runs native commands in that image without building a custom image. Make and CI use the same image references and frozen dependency locks. The aggregate gate installs each image/lock combination once for its checks. Separate CI jobs may repeat setup.
 
-| Tool | Image |
-| --- | --- |
-| Node and npm checks | `node:26.15.1` |
-| Markdownlint | `node:24.24.0` |
-| ShellCheck | `koalaman/shellcheck:v0.12.0` |
-| Docker in CI | `29.10.2` |
+| Tool                | Image                         |
+| ------------------- | ----------------------------- |
+| Node and npm checks | `node:26.15.1`                |
+| Markdownlint        | `node:24.24.0`                |
+| ShellCheck          | `koalaman/shellcheck:v0.12.0` |
+| Docker in CI        | `29.10.2`                     |
 
 ## Isolation
 
