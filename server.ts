@@ -1,6 +1,7 @@
 // The seeded compaction Settings kind on the server: one atomically written pair of KiB values per Pi.
 import { defineFacet, invalid } from "@earendil-works/pi-roam/v1";
 import { thingServer } from "@earendil-works/pi-roam/v1/server";
+
 import { CompactionSettingsKind, CompactionThresholds } from "./contract.ts";
 import { messages } from "./messages.ts";
 import { piRoamContextAutocompactPlugin } from "./plugin.ts";
@@ -44,7 +45,7 @@ function checked(
 export default defineFacet((host) => {
   thingServer(host, CompactionSettingsKind, {
     values: [ThresholdsValue],
-    implement: ({ thing, self }) => {
+    implement: ({ self, thing }) => {
       const value = ThresholdsValue.at(self, thing);
       const stored = value.value;
       return {
@@ -64,7 +65,7 @@ export default defineFacet((host) => {
         },
       };
     },
-    making: async ({ thing, input }, ctx) => {
+    making: async ({ input, thing }, ctx) => {
       await ThresholdsValue.start(
         thing,
         checked(

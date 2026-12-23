@@ -7,7 +7,8 @@ export const messages = piRoamContextAutocompactPlugin.messages({
     tickRead: "Read compaction thresholds",
     tickEdit: "Edit compaction thresholds",
     settingsNote:
-      "Choose when Pi Roam compacts older context. Values are in KiB (1 KiB = 1,024 tokens) and are advisory estimates, not exact provider counts.",
+      "Choose when Pi Roam compacts older context. Values are in KiB " +
+      "(1 KiB = 1,024 tokens) and are advisory estimates, not exact provider counts.",
     backgroundLabel: "Background compaction target (KiB)",
     backgroundHelp:
       "Start background compaction above this estimated context size. Default: 512 KiB.",

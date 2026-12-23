@@ -8,6 +8,7 @@ import {
   type Static,
   viewer,
 } from "@earendil-works/pi-roam/v1";
+
 import { messages } from "./messages.ts";
 import { piRoamContextAutocompactPlugin } from "./plugin.ts";
 

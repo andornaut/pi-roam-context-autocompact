@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
+
 import {
   BACKGROUND_CONTEXT as context,
   type NativeWatchable,
@@ -22,6 +23,7 @@ import {
   type ThingHarness,
   ThingHarnessParts,
 } from "@earendil-works/pi-roam/v1/worker/harness";
+
 import { CompactionSettingsKind } from "../contract.ts";
 import worker from "../worker.ts";
 
@@ -109,8 +111,9 @@ function watchable<T>(initial: T): NativeWatchable<T> & { set(next: T): void } {
     },
     set(next: T) {
       current = next;
-      for (const listener of [...listeners])
+      for (const listener of [...listeners]) {
         listener({ kind: "value", value: current });
+      }
     },
     watch: async (watchContext: { abortSignal?: AbortSignal }) => ({
       value: current,
@@ -175,7 +178,7 @@ it("refreshes live overrides from the compaction hook", async () => {
 });
 
 it("recomputes existing overrides when a Settings value changes", async () => {
-  const { compaction, extensions, contributions } = setupWorker();
+  const { compaction, contributions, extensions } = setupWorker();
   await generationHook(extensions)(
     { messages: [] },
     apiWithLargeModel(),
@@ -203,7 +206,9 @@ it("recomputes existing overrides when a Settings value changes", async () => {
   const given = part([held], objects);
   assert.ok(given.again);
   const stop = given.again(() => part([held], objects));
-  await new Promise((resolve) => setTimeout(resolve, 0));
+  await new Promise((resolve) => {
+    setTimeout(resolve, 0);
+  });
 
   backgroundKiB.set(256);
   assert.equal(

@@ -14,6 +14,7 @@ import {
   HarnessSettings,
   thingHarness,
 } from "@earendil-works/pi-roam/v1/worker/harness";
+
 import { CompactionCatalog } from "./catalog.ts";
 import { CompactionSettingsKind } from "./contract.ts";
 import { piRoamContextAutocompactPlugin } from "./plugin.ts";
@@ -44,7 +45,9 @@ export default defineFacet((host) => {
     ]);
     thingHarness(self, CompactionSettingsKind, (things) => {
       const read = withTicks(things.at(-1)?.ref, "read");
-      if (read === undefined) return {};
+      if (read === undefined) {
+        return {};
+      }
       catalog.configure({
         softTargetTokens: read.backgroundKiB.value * TOKENS_PER_KIB,
         hardTargetTokens: read.blockingKiB.value * TOKENS_PER_KIB,

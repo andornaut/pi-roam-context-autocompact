@@ -1,11 +1,13 @@
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, it } from "node:test";
 import { fileURLToPath } from "node:url";
+
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/pi-roam/v1";
 import {
   type KindServer,
   kindServer,
 } from "@earendil-works/pi-roam/v1/testing";
+
 import { CompactionSettingsKind } from "../contract.ts";
 import { piRoamContextAutocompactPlugin } from "../plugin.ts";
 import server from "../server.ts";
@@ -75,16 +77,16 @@ it("refuses fractional and out-of-range values without changing either field", a
   const settings = await k.thingIn(k.pi, "Compaction thresholds");
   await k.role(k.pi, settings, { kind: "person", person: ann.person }, "admin");
   await k.holding(ann, k.pi, settings, async (ref, ctx) => {
-    for (const change of [
-      { backgroundKiB: 0 },
-      { backgroundKiB: 1.5 },
-      { backgroundKiB: 1_048_577 },
-      { blockingKiB: 0 },
-      { blockingKiB: 1.5 },
-      { blockingKiB: 1_048_577 },
-    ]) {
-      await assert.rejects(ref.configure!(change, ctx));
-    }
+    await Promise.all(
+      [
+        { backgroundKiB: 0 },
+        { backgroundKiB: 1.5 },
+        { backgroundKiB: 1_048_577 },
+        { blockingKiB: 0 },
+        { blockingKiB: 1.5 },
+        { blockingKiB: 1_048_577 },
+      ].map((change) => assert.rejects(ref.configure!(change, ctx))),
+    );
     assert.equal(ref.backgroundKiB!.value, 512);
     assert.equal(ref.blockingKiB!.value, 768);
   });
@@ -95,14 +97,16 @@ it("keeps both fields when different holders configure them concurrently", async
   const ann = await k.person("Ann");
   const bob = await k.person("Bob");
   const settings = await k.thingIn(k.pi, "Compaction thresholds");
-  for (const person of [ann, bob]) {
-    await k.role(
-      k.pi,
-      settings,
-      { kind: "person", person: person.person },
-      "admin",
-    );
-  }
+  await Promise.all(
+    [ann, bob].map((person) =>
+      k!.role(
+        k!.pi,
+        settings,
+        { kind: "person", person: person.person },
+        "admin",
+      ),
+    ),
+  );
   const holders = await k.holders([ann, bob], k.pi, settings);
   try {
     const [first, second] = holders.held;

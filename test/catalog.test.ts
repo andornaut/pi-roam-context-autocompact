@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
+
 import { CompactionCatalog } from "../catalog.ts";
 import {
   DEFAULT_BACKGROUND_TOKENS,

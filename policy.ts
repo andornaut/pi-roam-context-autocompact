@@ -53,10 +53,13 @@ export function policyForContext(
   contextWindow: number,
   thresholds: PolicyThresholds = DEFAULT_THRESHOLDS,
 ): CompactionPolicy | undefined {
-  if (!Number.isFinite(contextWindow) || !validThresholds(thresholds))
+  if (!Number.isFinite(contextWindow) || !validThresholds(thresholds)) {
     return undefined;
+  }
   const window = Math.floor(contextWindow);
-  if (window < MIN_CONTEXT_WINDOW) return undefined;
+  if (window < MIN_CONTEXT_WINDOW) {
+    return undefined;
+  }
 
   const fraction = Math.floor(window * CONTEXT_FRACTION);
   const answerReserve = Math.min(

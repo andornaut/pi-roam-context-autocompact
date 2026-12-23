@@ -8,6 +8,7 @@ import {
   useThings,
   type ViewRoute,
 } from "@earendil-works/pi-roam/v1/web";
+
 import {
   CompactionSettingsForm,
   SETTINGS_READ,
@@ -37,18 +38,28 @@ export function ContextAutocompactPreferences() {
     thing,
     SETTINGS_READ,
   );
-  if (listed.kind === "failed") return <ErrorLine text={listed.error} />;
-  if (hold.kind === "failed") return <ErrorLine text={hold.error} />;
-  if (listed.kind === "unavailable" || hold.kind === "unavailable")
+  if (listed.kind === "failed") {
+    return <ErrorLine text={listed.error} />;
+  }
+  if (hold.kind === "failed") {
+    return <ErrorLine text={hold.error} />;
+  }
+  if (listed.kind === "unavailable" || hold.kind === "unavailable") {
     return <NotAvailable />;
-  if (listed.kind === "ready" && thing === undefined) return <NotAvailable />;
+  }
+  if (listed.kind === "ready" && thing === undefined) {
+    return <NotAvailable />;
+  }
   if (
     listed.kind === "loading" ||
     hold.kind === "loading" ||
     thing === undefined
-  )
+  ) {
     return null;
-  if (hold.kind !== "ready") return null;
+  }
+  if (hold.kind !== "ready") {
+    return null;
+  }
   return (
     <CompactionSettingsForm
       held={hold.held}

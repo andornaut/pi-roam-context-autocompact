@@ -2,6 +2,7 @@
 // outside updates, and read-only display for missing Edit and file-managed settings.
 import assert from "node:assert/strict";
 import { afterEach, it } from "node:test";
+
 import {
   BACKGROUND_CONTEXT as context,
   type KeptFrom,
@@ -20,6 +21,7 @@ import {
 } from "@earendil-works/pi-roam/v1/web/preferences";
 import { waitFor } from "@testing-library/dom";
 import type { ReactNode } from "react";
+
 import {
   CompactionSettingsForm,
   SETTINGS_READ,
@@ -69,10 +71,12 @@ async function opened(
           backgroundKiB: () => backgroundKiB.watch(self),
           blockingKiB: () => blockingKiB.watch(self),
           configure: async (change) => {
-            if (change.backgroundKiB !== undefined)
+            if (change.backgroundKiB !== undefined) {
               backgroundKiB.set(change.backgroundKiB);
-            if (change.blockingKiB !== undefined)
+            }
+            if (change.blockingKiB !== undefined) {
               blockingKiB.set(change.blockingKiB);
+            }
             return {
               backgroundKiB: backgroundKiB.value,
               blockingKiB: blockingKiB.value,

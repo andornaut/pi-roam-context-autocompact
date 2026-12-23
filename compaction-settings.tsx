@@ -9,6 +9,7 @@ import {
   useMessages,
 } from "@earendil-works/pi-roam/v1/web";
 import { useState } from "react";
+
 import type { CompactionSettingsKind } from "./contract.ts";
 import { messages } from "./messages.ts";
 
@@ -21,8 +22,8 @@ type Edit = Access<typeof CompactionSettingsKind.contract, "edit"> | undefined;
 /** The install-wide thresholds, editable where Edit is granted and read-only elsewhere. */
 export function CompactionSettingsForm({
   held,
-  readOnly,
   kept,
+  readOnly,
 }: ThingSettingsProps<typeof CompactionSettingsKind, typeof SETTINGS_READ>) {
   const { backgroundKiB, blockingKiB } = held.data;
   const edit = readOnly || kept !== null ? undefined : held.can.edit;
@@ -54,12 +55,12 @@ export function CompactionSettingsForm({
 
 /** One numeric KiB field, written on blur with the same draft rules as the tally goal example. */
 function ThresholdField({
-  field,
-  label,
-  help,
-  value,
-  edit,
   action,
+  edit,
+  field,
+  help,
+  label,
+  value,
 }: {
   readonly field: Field;
   readonly label: string;
@@ -71,16 +72,22 @@ function ThresholdField({
   const { t } = useMessages(messages);
   const [draft, setDraft] = useState<string>();
   const save = async () => {
-    if (edit === undefined || draft === undefined) return;
-    if (draft === String(value) && !action.pending) return setDraft(undefined);
+    if (edit === undefined || draft === undefined) {
+      return;
+    }
+    if (draft === String(value) && !action.pending) {
+      setDraft(undefined);
+      return;
+    }
     const sent = draft;
     const change =
       field === "backgroundKiB"
         ? { backgroundKiB: Number(sent) }
         : { blockingKiB: Number(sent) };
     const result = await action.overlap((ctx) => edit.configure(change, ctx));
-    if (result.kind === "done")
+    if (result.kind === "done") {
       setDraft((now) => (now === sent ? undefined : now));
+    }
   };
   return (
     <Stack gap="xxSmall">
