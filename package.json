@@ -20,7 +20,8 @@
   ],
   "type": "module",
   "exports": {
-    "./contract": "./contract.ts"
+    "./contract": "./contract.ts",
+    "./policy": "./policy.ts"
   },
   "files": [
     "*.ts",
