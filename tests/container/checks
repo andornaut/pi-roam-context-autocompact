@@ -10,7 +10,7 @@ if [ "$action" = check ] || [ "$action" = lint ]; then
         sh -n "$script"
     done
 fi
-npm ci --ignore-scripts --no-audit --no-fund >&2
+npm ci --ignore-scripts --no-audit --no-fund --maxsockets=1 >&2
 if [ "$action" = check ] || [ "$action" = lint ]; then
     npm run check >&2
 fi
