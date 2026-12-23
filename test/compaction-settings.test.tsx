@@ -1,7 +1,11 @@
-// The threshold form on page stand-ins: defaults, one-field writes on blur, live outside updates, and read-only display.
+// The threshold form and central Preferences section on page stand-ins: registration, defaults, writes on blur, live
+// outside updates, and read-only display for missing Edit and file-managed settings.
 import assert from "node:assert/strict";
 import { afterEach, it } from "node:test";
-import { BACKGROUND_CONTEXT as context } from "@earendil-works/pi-roam/v1";
+import {
+  BACKGROUND_CONTEXT as context,
+  type KeptFrom,
+} from "@earendil-works/pi-roam/v1";
 import { ids } from "@earendil-works/pi-roam/v1/testing";
 import {
   type PageStandIns,
@@ -10,6 +14,10 @@ import {
   standInValue,
 } from "@earendil-works/pi-roam/v1/testing/page";
 import { useThing } from "@earendil-works/pi-roam/v1/web";
+import {
+  type PreferenceSection,
+  PreferenceSections,
+} from "@earendil-works/pi-roam/v1/web/preferences";
 import { waitFor } from "@testing-library/dom";
 import type { ReactNode } from "react";
 import {
@@ -17,6 +25,9 @@ import {
   SETTINGS_READ,
 } from "../compaction-settings.tsx";
 import { CompactionSettingsKind } from "../contract.ts";
+import { piRoamContextAutocompactPlugin } from "../plugin.ts";
+import { ContextAutocompactPreferences } from "../preferences.tsx";
+import web from "../web.tsx";
 
 const pi = ids.workspace("pi");
 const settings = ids.thing("settings", CompactionSettingsKind);
@@ -77,13 +88,13 @@ async function opened(
 }
 
 /** The Settings part, held as its host holds it. */
-function Settings() {
+function Settings({ kept = null }: { readonly kept?: KeptFrom | null }) {
   const hold = useThing(CompactionSettingsKind, pi, settings, SETTINGS_READ);
   return hold.kind === "ready" ? (
     <CompactionSettingsForm
       held={hold.held}
       readOnly={false}
-      kept={null}
+      kept={kept}
       route={NO_ROUTE}
       thing={settings}
       workspace={pi}
@@ -101,10 +112,14 @@ const configures = (on: PageStandIns) =>
       ({ args }) => args as { backgroundKiB?: number; blockingKiB?: number },
     );
 
-it("shows the 512 and 768 KiB defaults and writes each edited field on blur", async () => {
+it("shows the defaults in central Preferences and writes each edited field on blur", async () => {
   const backgroundKiB = standInValue<number>(512);
   const blockingKiB = standInValue<number>(768);
-  const on = await opened(<Settings />, backgroundKiB, blockingKiB);
+  const on = await opened(
+    <ContextAutocompactPreferences />,
+    backgroundKiB,
+    blockingKiB,
+  );
   await waitFor(() => {
     assert.equal(field("backgroundKiB")?.value, "512");
     assert.equal(field("blockingKiB")?.value, "768");
@@ -162,4 +177,42 @@ it("shows labelled values without inputs when Edit is not granted", async () => 
   assert.equal(field("blockingKiB"), null);
   assert.deepEqual(configures(on), []);
   assert.deepEqual(on.errors, []);
+});
+
+it("shows labelled values without inputs when a config file keeps the thing", async () => {
+  const kept: KeptFrom = {
+    keeper: piRoamContextAutocompactPlugin.name,
+    layer: "pi",
+    file: "pi.json",
+  };
+  const on = await opened(
+    <Settings kept={kept} />,
+    standInValue<number>(512),
+    standInValue<number>(768),
+    ["read", "edit"],
+  );
+  await on.screen.findByText("Background compaction target (KiB)");
+  await on.screen.findByText("Blocking safety threshold (KiB)");
+  await on.screen.findByText("512 KiB");
+  await on.screen.findByText("768 KiB");
+  assert.equal(field("backgroundKiB"), null);
+  assert.equal(field("blockingKiB"), null);
+  assert.deepEqual(configures(on), []);
+  assert.deepEqual(on.errors, []);
+});
+
+it("registers the central Preferences section", () => {
+  const contributions: [unknown, unknown][] = [];
+  const self = {
+    contribute: (registry: unknown, value: unknown) => {
+      contributions.push([registry, value]);
+    },
+  } as unknown as Parameters<typeof web.setup>[1];
+  web.setup({} as Parameters<typeof web.setup>[0], self);
+  const sections = contributions.find(
+    ([registry]) => registry === PreferenceSections,
+  )?.[1] as readonly PreferenceSection[] | undefined;
+  assert.equal(sections?.length, 1);
+  assert.equal(sections?.[0]?.name, "context-autocompact");
+  assert.equal(sections?.[0]?.component, ContextAutocompactPreferences);
 });

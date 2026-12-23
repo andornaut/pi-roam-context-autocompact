@@ -37,7 +37,7 @@ The defaults are `B = 512 KiB` and `H = 768 KiB`.
 
 ## Settings
 
-Open the seeded **Compaction thresholds** thing and choose **Settings** to edit two integer values in KiB (1 KiB = 1,024 tokens):
+Open **Preferences → Context autocompact**, or the seeded **Compaction thresholds** thing's **Settings** face, to edit two integer values in KiB (1 KiB = 1,024 tokens). Both locations reuse the same form, so fields added to it appear in both:
 
 - **Background compaction target**, default **512 KiB**.
 - **Blocking safety threshold**, default **768 KiB**. This is a safety threshold, not a second background schedule: Durable waits for compaction before the next request above it.

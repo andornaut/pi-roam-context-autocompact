@@ -22,9 +22,10 @@ type Edit = Access<typeof CompactionSettingsKind.contract, "edit"> | undefined;
 export function CompactionSettingsForm({
   held,
   readOnly,
+  kept,
 }: ThingSettingsProps<typeof CompactionSettingsKind, typeof SETTINGS_READ>) {
   const { backgroundKiB, blockingKiB } = held.data;
-  const edit = readOnly ? undefined : held.can.edit;
+  const edit = readOnly || kept !== null ? undefined : held.can.edit;
   const background = useAction(held);
   const blocking = useAction(held);
   const { t } = useMessages(messages);

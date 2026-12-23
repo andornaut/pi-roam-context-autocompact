@@ -3,7 +3,7 @@ import { piRoamContextAutocompactPlugin } from "./plugin.ts";
 
 export const messages = piRoamContextAutocompactPlugin.messages({
   en: {
-    kindTitle: "pi-roam-context-autocompact",
+    kindTitle: "Context autocompact",
     tickRead: "Read compaction thresholds",
     tickEdit: "Edit compaction thresholds",
     settingsNote:

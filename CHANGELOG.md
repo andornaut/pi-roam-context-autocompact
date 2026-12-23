@@ -14,3 +14,5 @@
 - MIT licensing, publication metadata, documentation, CI and policy, server, worker and page tests.
 - Canonical Make and container checks with frozen Markdown tools.
 - Raise the minimum Pi Roam version to 1.11.0.
+- A central **Preferences → Context autocompact** section reusing the Settings form, with file-managed settings read-only.
+- The friendly **Context autocompact** display title.
