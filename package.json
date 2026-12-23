@@ -27,7 +27,6 @@
     "*.tsx",
     "plugin.json",
     "README.md",
-    "CHANGELOG.md",
     "LICENSE"
   ],
   "engines": {
