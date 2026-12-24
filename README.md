@@ -53,7 +53,7 @@ Restart Pi Roam if the Plugins page requests it. A foreground server started wit
 
 ## Configuration
 
-Open **Preferences → Context autocompact**, or the seeded **Compaction thresholds** thing's **Settings** face, to edit two integer values in KiB (1 KiB = 1,024 tokens). Both locations reuse the same form, so fields added to it appear in both:
+Open **Preferences → Context autocompact**, the seeded **Compaction thresholds** thing's **Settings** face, or the central **Installation Settings** app to edit two integer values in KiB (1 KiB = 1,024 tokens). All three locations reuse the same form, so fields added to it appear in all three:
 
 - **Background compaction target**, default **512 KiB**.
 - **Blocking safety threshold**, default **768 KiB**. This is a safety threshold, not a second background schedule: Durable waits for compaction before the next request above it.

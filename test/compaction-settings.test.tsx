@@ -15,6 +15,7 @@ import {
   standInValue,
 } from "@earendil-works/pi-roam/v1/testing/page";
 import { useThing } from "@earendil-works/pi-roam/v1/web";
+import { ThingPages } from "@earendil-works/pi-roam/v1/web/kit";
 import {
   type PreferenceSection,
   PreferenceSections,
@@ -203,6 +204,23 @@ it("shows labelled values without inputs when a config file keeps the thing", as
   assert.equal(field("blockingKiB"), null);
   assert.deepEqual(configures(on), []);
   assert.deepEqual(on.errors, []);
+});
+
+it("registers the Settings part for Installation Settings discovery", () => {
+  const contributions: [unknown, unknown][] = [];
+  const self = {
+    contribute: (registry: unknown, value: unknown) => {
+      contributions.push([registry, value]);
+    },
+  } as unknown as Parameters<typeof web.setup>[1];
+  web.setup({} as Parameters<typeof web.setup>[0], self);
+  const pages = contributions.find(
+    ([registry]) => registry === ThingPages,
+  )?.[1] as readonly { kind: string; settings?: unknown }[] | undefined;
+  assert.equal(pages?.length, 1);
+  assert.equal(pages?.[0]?.kind, CompactionSettingsKind.name);
+  assert.equal(CompactionSettingsKind.info.seed?.name, "Compaction thresholds");
+  assert.notEqual(pages?.[0]?.settings, undefined);
 });
 
 it("registers the central Preferences section", () => {
