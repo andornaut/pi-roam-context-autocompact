@@ -3,10 +3,13 @@
 
 import { contribute, defineFacet, withTicks } from "@earendil-works/pi-roam/v1";
 import {
+  type Api,
   CompactionTask,
   defineExtension,
   GenerationTask,
   hook,
+  type HookApi,
+  type Model,
 } from "@earendil-works/pi-roam/v1/worker";
 import {
   againWhen,
@@ -22,6 +25,21 @@ import { TOKENS_PER_KIB } from "./policy.ts";
 
 export default defineFacet((host) => {
   const catalog = new CompactionCatalog();
+  const refreshCatalog = (_input: unknown, api: HookApi) => {
+    const models: Model<Api>[] = [];
+    const failedProviders = new Set<string>();
+    // Aggregate Models.getModels() hides thrown provider reads. Read each provider directly so only failed providers
+    // keep their previous entries.
+    for (const provider of api.models.getProviders()) {
+      try {
+        models.push(...provider.getModels());
+      } catch {
+        failedProviders.add(provider.id);
+      }
+    }
+    catalog.refresh(models, failedProviders);
+    return undefined;
+  };
   contribute(host, piRoamContextAutocompactPlugin.id("policy"), (self) => {
     self.contribute(HarnessSettings, { compaction: catalog.settings });
     self.contribute(HarnessPlugins, [
@@ -29,16 +47,10 @@ export default defineFacet((host) => {
         name: piRoamContextAutocompactPlugin.id("catalog"),
         hooks: [
           hook(GenerationTask, {
-            beforeRequest: (_request, api) => {
-              catalog.refresh(api.models.getModels());
-              return undefined;
-            },
+            beforeRequest: (request, api) => refreshCatalog(request, api),
           }),
           hook(CompactionTask, {
-            beforeCompact: (_compaction, api) => {
-              catalog.refresh(api.models.getModels());
-              return undefined;
-            },
+            beforeCompact: (compaction, api) => refreshCatalog(compaction, api),
           }),
         ],
       }),
@@ -49,8 +61,8 @@ export default defineFacet((host) => {
         return {};
       }
       catalog.configure({
-        softTargetTokens: read.backgroundKiB.value * TOKENS_PER_KIB,
-        hardTargetTokens: read.blockingKiB.value * TOKENS_PER_KIB,
+        backgroundTargetTokens: read.backgroundKiB.value * TOKENS_PER_KIB,
+        blockingTargetTokens: read.blockingKiB.value * TOKENS_PER_KIB,
       });
       return {
         again: againWhen(

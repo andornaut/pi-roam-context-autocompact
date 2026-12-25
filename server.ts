@@ -5,8 +5,8 @@ import {
   defineFacet,
   invalid,
   type PiRoamPrincipal,
-  sleep,
   ThingsList,
+  until,
 } from "@earendil-works/pi-roam/v1";
 import {
   ServerRuntime,
@@ -22,19 +22,18 @@ import {
 import { messages } from "./messages.ts";
 import { piRoamContextAutocompactPlugin } from "./plugin.ts";
 import {
-  HARD_TARGET_TOKENS,
-  SOFT_TARGET_TOKENS,
+  BACKGROUND_TARGET_TOKENS,
+  BLOCKING_TARGET_TOKENS,
   TOKENS_PER_KIB,
 } from "./policy.ts";
 
 const PREVIOUS_SETTINGS_NAME = "Compaction thresholds";
-const RETRY_MS = 60_000;
 
 type ServerCtx = Ctx<PiRoamPrincipal>;
 
 const DEFAULT_SETTINGS: CompactionThresholds = {
-  backgroundKiB: SOFT_TARGET_TOKENS / TOKENS_PER_KIB,
-  blockingKiB: HARD_TARGET_TOKENS / TOKENS_PER_KIB,
+  backgroundKiB: BACKGROUND_TARGET_TOKENS / TOKENS_PER_KIB,
+  blockingKiB: BLOCKING_TARGET_TOKENS / TOKENS_PER_KIB,
 };
 
 const ThresholdsValue = piRoamContextAutocompactPlugin.thingValue(
@@ -49,7 +48,7 @@ const ThresholdsValue = piRoamContextAutocompactPlugin.thingValue(
 
 /**
  * Rename only the original seeded label, preserving any customized name.
- * False retries when no singleton is visible.
+ * Waits until exactly one matching thing is visible.
  */
 export async function renameSettingsThing(ctx: ServerCtx): Promise<boolean> {
   const things = await ctx.get(Things, {});
@@ -59,13 +58,12 @@ export async function renameSettingsThing(ctx: ServerCtx): Promise<boolean> {
     kind: CompactionSettingsKind.name,
     from: "here",
   });
-  const watching = await list.list.watch(ctx);
-  const { rows } = watching.value;
-  await watching.stop();
-  const row = rows.length === 1 ? rows[0] : undefined;
-  if (row === undefined) {
-    return false;
-  }
+  const { rows } = await until(
+    list.list,
+    (value) => value.rows.length === 1,
+    ctx,
+  );
+  const row = rows[0]!;
   if (row.name === PREVIOUS_SETTINGS_NAME) {
     await things.rename({ thing: row.thing, name: SETTINGS_NAME }, ctx);
   }
@@ -129,14 +127,7 @@ export default defineFacet((host) => {
     (self) => {
       const runtime = self.registry(ServerRuntime);
       self.onLive(async (ctx) => {
-        while (ctx.abortSignal?.aborted !== true) {
-          // eslint-disable-next-line no-await-in-loop -- each pass checks for the seeded thing
-          if (await runtime.value.host.root(renameSettingsThing, ctx)) {
-            return;
-          }
-          // eslint-disable-next-line no-await-in-loop -- each retry waits for the seeded thing to become visible
-          await sleep(RETRY_MS, ctx);
-        }
+        await runtime.value.host.root(renameSettingsThing, ctx);
       });
     },
   );

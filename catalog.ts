@@ -19,17 +19,20 @@ import {
 } from "./policy.ts";
 
 /** The runtime model fields the catalog needs. Provider is Pi Roam's provider-thing id, not a catalog provider type. */
-export type CatalogModel = Pick<
-  Model<Api>,
-  "id" | "provider" | "contextWindow"
->;
+type CatalogModel = Pick<Model<Api>, "id" | "provider" | "contextWindow">;
+
+/** Stores provider identity separately so failed reads retain exact entries without parsing `provider/modelId` keys. */
+type CatalogEntry = {
+  readonly provider: string;
+  readonly contextWindow: number;
+};
 
 /**
  * Runtime models learned from Durable's hooks and their current overrides. Refreshing an unchanged catalog preserves
  * the overrides object's identity; changing it or the targets replaces the object, which the settings getter returns.
  */
 export class CompactionCatalog {
-  #windows: ReadonlyMap<string, number> = new Map();
+  #windows: ReadonlyMap<string, CatalogEntry> = new Map();
   #overrides: Readonly<Record<string, CompactionPolicy>> = {};
   #thresholds: PolicyThresholds = DEFAULT_THRESHOLDS;
 
@@ -54,11 +57,6 @@ export class CompactionCatalog {
     return this.#overrides;
   }
 
-  /** The targets used for the next override computation. */
-  get thresholds(): PolicyThresholds {
-    return this.#thresholds;
-  }
-
   /** Changes the targets and recomputes existing overrides. Returns whether the targets changed. */
   configure(thresholds: PolicyThresholds): boolean {
     if (
@@ -72,9 +70,21 @@ export class CompactionCatalog {
     return true;
   }
 
-  /** Learns a runtime catalog. Returns whether the overrides changed. */
-  refresh(models: readonly CatalogModel[]): boolean {
-    const windows = new Map<string, number>();
+  /**
+   * Learns a runtime catalog. Previous entries survive only for providers in `failedProviders` whose reads threw.
+   * Successful reads replace them, including with an empty catalog; other absent providers lose them. Returns whether
+   * the learned model windows changed.
+   */
+  refresh(
+    models: readonly CatalogModel[],
+    failedProviders: ReadonlySet<string> = new Set<string>(),
+  ): boolean {
+    const windows = new Map<string, CatalogEntry>();
+    for (const [key, entry] of this.#windows) {
+      if (failedProviders.has(entry.provider)) {
+        windows.set(key, entry);
+      }
+    }
     for (const model of models) {
       if (model.id.length === 0 || model.provider.length === 0) {
         continue;
@@ -86,7 +96,10 @@ export class CompactionCatalog {
       if (window < MIN_CONTEXT_WINDOW) {
         continue;
       }
-      windows.set(`${model.provider}/${model.id}`, window);
+      windows.set(`${model.provider}/${model.id}`, {
+        provider: model.provider,
+        contextWindow: window,
+      });
     }
     if (sameWindows(this.#windows, windows)) {
       return false;
@@ -98,11 +111,11 @@ export class CompactionCatalog {
   }
 
   #overridesFor(
-    windows: ReadonlyMap<string, number>,
+    windows: ReadonlyMap<string, CatalogEntry>,
   ): Readonly<Record<string, CompactionPolicy>> {
     const overrides: [string, CompactionPolicy][] = [];
-    for (const [key, window] of windows) {
-      const policy = policyForContext(window, this.#thresholds);
+    for (const [key, entry] of windows) {
+      const policy = policyForContext(entry.contextWindow, this.#thresholds);
       if (policy !== undefined) {
         overrides.push([key, policy]);
       }
@@ -112,14 +125,19 @@ export class CompactionCatalog {
 }
 
 function sameWindows(
-  before: ReadonlyMap<string, number>,
-  after: ReadonlyMap<string, number>,
+  before: ReadonlyMap<string, CatalogEntry>,
+  after: ReadonlyMap<string, CatalogEntry>,
 ): boolean {
   if (before.size !== after.size) {
     return false;
   }
-  for (const [key, window] of before) {
-    if (after.get(key) !== window) {
+  for (const [key, entry] of before) {
+    const other = after.get(key);
+    if (
+      other === undefined ||
+      other.provider !== entry.provider ||
+      other.contextWindow !== entry.contextWindow
+    ) {
       return false;
     }
   }
@@ -131,7 +149,7 @@ function sameThresholds(
   after: PolicyThresholds,
 ): boolean {
   return (
-    before.softTargetTokens === after.softTargetTokens &&
-    before.hardTargetTokens === after.hardTargetTokens
+    before.backgroundTargetTokens === after.backgroundTargetTokens &&
+    before.blockingTargetTokens === after.blockingTargetTokens
   );
 }

@@ -9,31 +9,33 @@ Pi Roam plugin that compacts long conversations in the background, with limits s
 
 - Learns each runtime model's provider-thing id, model id and context window from Durable's existing generation and compaction hooks.
 - Contributes live per-model overrides through `HarnessSettings` (`pi.harness.settings`), applying the policy across sessions without per-conversation setup.
-- Starts background compaction at a soft target and keeps a later hard threshold as a safety net.
+- Starts background compaction at a background target and keeps a later blocking threshold as a safety net.
 - Scales answer reserve and recent verbatim context for smaller windows.
 - Leaves invalid or tiny context windows to Durable's defaults.
 - Preserves the stored transcript. Compaction summarizes older model-visible entries; it does not delete them.
 
 For a model with a **1,048,576-token** context window, the default policy is:
 
-| Setting                |          Value | Effect                                              |
-| ---------------------- | -------------: | --------------------------------------------------- |
-| Soft background target | 524,288 tokens | Background compaction starts above 512 KiB          |
-| Blocking threshold     | 786,432 tokens | Blocking compaction starts above 768 KiB            |
-| `reserveTokens`        |        262,144 | Context window minus the blocking threshold         |
-| `backgroundTokens`     |        262,144 | Distance between blocking and background thresholds |
-| `keepRecentTokens`     |         20,000 | Recent context kept verbatim                        |
+| Setting            |          Value | Effect                                              |
+| ------------------ | -------------: | --------------------------------------------------- |
+| Background target  | 524,288 tokens | Background compaction starts above 512 KiB          |
+| Blocking threshold | 786,432 tokens | Blocking compaction starts above 768 KiB            |
+| `reserveTokens`    |        262,144 | Context window minus the blocking threshold         |
+| `backgroundTokens` |        262,144 | Distance between blocking and background thresholds |
+| `keepRecentTokens` |         20,000 | Recent context kept verbatim                        |
 
-The general calculation, using the configured background target `B` and blocking threshold `H`, is:
+The general calculation, using the configured background target `B` and blocking threshold `H`, is below. All values are tokens:
 
 ```text
-answer reserve = min(16,384 tokens, max(1 KiB, 5% of context window))
-hard threshold = min(H, context window - answer reserve)
-soft threshold = min(B, 70% of context window, hard threshold)
-recent context = min(20,000 tokens, max(1 KiB, 5% of context window))
+capped answer room = min(16,384, max(1,024, floor(5% of context window)))
+blocking threshold = min(H, context window - capped answer room)
+background target = min(B, floor(70% of context window), blocking threshold)
+reserveTokens = context window - blocking threshold
+backgroundTokens = blocking threshold - background target
+keepRecentTokens = min(20,000, max(1,024, floor(5% of context window)))
 ```
 
-The defaults are `B = 512 KiB` and `H = 768 KiB`.
+Capped answer room is an intermediate value, not the `reserveTokens` field. The defaults are `B = 524,288` (512 KiB) and `H = 786,432` (768 KiB).
 
 ## Requirements
 
@@ -70,7 +72,7 @@ The plugin works in every session without any action. To see or change the limit
 
 ## Privacy and safety
 
-The plugin reads only runtime model metadata and its two numeric threshold settings: provider-thing id, model id, context window, background KiB and blocking KiB. It reads no credentials or message content, makes no external network requests, and keeps no transcript or model catalog of its own. It owns one seeded **Context autocompact** thing whose server value stores only the two KiB numbers.
+The plugin reads only runtime model metadata and its two numeric threshold settings: provider-thing id, model id, context window, background KiB and blocking KiB. It reads no credentials or message content, makes no external network requests, and persists no transcript or model catalog. Learned model metadata stays in worker memory. It owns one seeded **Context autocompact** thing whose server value stores only the two KiB numbers.
 
 Durable performs compaction and its summarization request. That request counts toward model usage.
 
@@ -95,6 +97,8 @@ To install from a local checkout:
 npm install --ignore-scripts
 pi-roam plugin install .
 ```
+
+CLEANUP (added 2026-12-25): Upgrade `eslint` and `@eslint/js` from 9.39.5 together in `package.json` and `package-lock.json`, and recheck every ESLint plugin before removing this note. Version 9.39.5 is no longer supported.
 
 ## License
 

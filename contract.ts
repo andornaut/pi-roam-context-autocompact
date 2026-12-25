@@ -24,7 +24,6 @@ export const CompactionThresholds = obj({
   blockingKiB: ThresholdKiB,
 });
 
-/** Both thresholds as stored and answered by `configure`. */
 export type CompactionThresholds = Static<typeof CompactionThresholds>;
 
 /** A change of either threshold; the other is kept. */

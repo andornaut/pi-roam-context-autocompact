@@ -10,7 +10,7 @@ The Make/container convention follows `github-config-drift`. Each repository own
 | ------------ | ----------------------------------------------------------------------------------- |
 | `make check` | Static checks, unit and browser tests, markdownlint, ShellCheck and package dry run |
 | `make lint`  | Static checks, markdownlint and ShellCheck                                          |
-| `make test`  | Unit, protocol and browser tests                                                    |
+| `make test`  | Unit and browser tests                                                              |
 | `make build` | Package dry run                                                                     |
 
 ## CI

@@ -80,8 +80,8 @@ it("recomputes existing overrides when targets change and keeps the last valid p
 
   assert.equal(
     catalog.configure({
-      softTargetTokens: 256 * 1024,
-      hardTargetTokens: 1024 * 1024,
+      backgroundTargetTokens: 256 * 1024,
+      blockingTargetTokens: 1024 * 1024,
     }),
     true,
   );
@@ -95,16 +95,16 @@ it("recomputes existing overrides when targets change and keeps the last valid p
   const configured = catalog.modelOverrides;
   assert.equal(
     catalog.configure({
-      softTargetTokens: 256 * 1024,
-      hardTargetTokens: 1024 * 1024,
+      backgroundTargetTokens: 256 * 1024,
+      blockingTargetTokens: 1024 * 1024,
     }),
     false,
   );
   assert.strictEqual(catalog.modelOverrides, configured);
   assert.equal(
     catalog.configure({
-      softTargetTokens: 1024 * 1024,
-      hardTargetTokens: 512 * 1024,
+      backgroundTargetTokens: 1024 * 1024,
+      blockingTargetTokens: 512 * 1024,
     }),
     false,
   );
@@ -122,5 +122,45 @@ it("ignores malformed and tiny catalog entries", () => {
     ]),
     false,
   );
+  assert.deepEqual(catalog.modelOverrides, {});
+});
+
+it("keeps failed provider entries by exact identity until later empty reads", () => {
+  const catalog = new CompactionCatalog();
+  const slashProvider = "provider/with/slash";
+  const slashModel = {
+    provider: slashProvider,
+    id: "model",
+    contextWindow: LARGE_WINDOW,
+  };
+  const ordinaryModel = {
+    provider: "ordinary",
+    id: "model",
+    contextWindow: LARGE_WINDOW,
+  };
+
+  assert.equal(catalog.refresh([slashModel, ordinaryModel]), true);
+  const learned = catalog.modelOverrides;
+  assert.deepEqual(Object.keys(learned).sort(), [
+    "ordinary/model",
+    "provider/with/slash/model",
+  ]);
+
+  assert.equal(
+    catalog.refresh([ordinaryModel], new Set([slashProvider])),
+    false,
+  );
+  assert.deepEqual(catalog.modelOverrides, learned);
+
+  assert.equal(catalog.refresh([], new Set([slashProvider])), true);
+  assert.deepEqual(Object.keys(catalog.modelOverrides), [
+    "provider/with/slash/model",
+  ]);
+  assert.equal(
+    catalog.modelOverrides["provider/with/slash/model"]?.reserveTokens,
+    262_144,
+  );
+
+  assert.equal(catalog.refresh([]), true);
   assert.deepEqual(catalog.modelOverrides, {});
 });

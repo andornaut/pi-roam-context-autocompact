@@ -1,5 +1,3 @@
-// The threshold form on page stand-ins: registration, defaults, writes on blur, live outside updates, and read-only
-// display for missing Edit and file-managed settings.
 import assert from "node:assert/strict";
 import { afterEach, it } from "node:test";
 

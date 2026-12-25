@@ -68,11 +68,16 @@ function setupWorker(): Setup {
 function apiWithLargeModel(): HookApi {
   return {
     models: {
-      getModels: () => [
+      getProviders: () => [
         {
-          provider: "provider-thing-id",
-          id: "model",
-          contextWindow: LARGE_WINDOW,
+          id: "provider-thing-id",
+          getModels: () => [
+            {
+              provider: "provider-thing-id",
+              id: "model",
+              contextWindow: LARGE_WINDOW,
+            },
+          ],
         },
       ],
     },
@@ -88,6 +93,17 @@ function generationHook(
   assert.ok(generation, "the worker contributes no generation hook");
   return (generation.handlers as Pick<GenerationHooks, "beforeRequest">)
     .beforeRequest;
+}
+
+function compactionHandler(
+  extensions: readonly Extension[],
+): Pick<CompactionHooks, "beforeCompact">["beforeCompact"] {
+  const compaction = extensions
+    .flatMap((extension) => extension.hooks ?? [])
+    .find(({ task }) => task === CompactionTask.definition.name);
+  assert.ok(compaction, "the worker contributes no compaction hook");
+  return (compaction.handlers as Pick<CompactionHooks, "beforeCompact">)
+    .beforeCompact;
 }
 
 function settingsPart(
@@ -220,4 +236,59 @@ it("recomputes existing overrides when a Settings value changes", async () => {
     524_288,
   );
   stop();
+});
+
+it("preserves failed provider reads and clears entries after empty or missing providers", async () => {
+  const { compaction, extensions } = setupWorker();
+  const beforeRequest = generationHook(extensions);
+  const beforeCompact = compactionHandler(extensions);
+  const providerId = "provider-thing-id";
+  const model = {
+    provider: providerId,
+    id: "model",
+    contextWindow: LARGE_WINDOW,
+  };
+  let readModels = () => [model];
+  let providers = [{ id: providerId, getModels: () => readModels() }];
+  const api = {
+    models: { getProviders: () => providers },
+  } as unknown as HookApi;
+
+  await beforeRequest({ messages: [] }, api, context);
+  const learned = compaction.modelOverrides;
+  assert.deepEqual(Object.keys(learned ?? {}), ["provider-thing-id/model"]);
+
+  readModels = () => {
+    throw new Error("provider unavailable");
+  };
+  await beforeRequest({ messages: [] }, api, context);
+  assert.deepEqual(compaction.modelOverrides, learned);
+
+  providers = [];
+  await beforeCompact(undefined as never, api, context);
+  assert.deepEqual(compaction.modelOverrides, {});
+
+  readModels = () => [model];
+  providers = [{ id: providerId, getModels: () => readModels() }];
+  await beforeRequest({ messages: [] }, api, context);
+  const relearned = compaction.modelOverrides;
+  assert.deepEqual(Object.keys(relearned ?? {}), ["provider-thing-id/model"]);
+
+  readModels = () => {
+    throw new Error("provider unavailable again");
+  };
+  await beforeCompact(undefined as never, api, context);
+  assert.deepEqual(compaction.modelOverrides, relearned);
+
+  readModels = () => [];
+  await beforeRequest({ messages: [] }, api, context);
+  assert.deepEqual(compaction.modelOverrides, {});
+});
+
+it("keeps generation and compaction refresh handlers distinct", () => {
+  const { extensions } = setupWorker();
+  assert.notStrictEqual(
+    generationHook(extensions),
+    compactionHandler(extensions),
+  );
 });

@@ -2,11 +2,11 @@ import assert from "node:assert/strict";
 import { it } from "node:test";
 
 import {
+  BACKGROUND_TARGET_TOKENS,
+  BLOCKING_TARGET_TOKENS,
   DEFAULT_KEEP_RECENT_TOKENS,
   DEFAULT_RESERVE_TOKENS,
-  HARD_TARGET_TOKENS,
   policyForContext,
-  SOFT_TARGET_TOKENS,
 } from "../policy.ts";
 
 const LARGE_WINDOW = 1_048_576;
@@ -21,20 +21,20 @@ it("targets 512 KiB in the background and 768 KiB at the blocking threshold for 
   });
   assert.ok(policy);
   const blocking = LARGE_WINDOW - policy.reserveTokens;
-  assert.equal(blocking, HARD_TARGET_TOKENS);
-  assert.equal(blocking - policy.backgroundTokens, SOFT_TARGET_TOKENS);
+  assert.equal(blocking, BLOCKING_TARGET_TOKENS);
+  assert.equal(blocking - policy.backgroundTokens, BACKGROUND_TARGET_TOKENS);
 });
 
 it("scales thresholds, answer reserve and recent context down for smaller windows", () => {
   const policy = policyForContext(262_144);
   assert.ok(policy);
   const blocking = 262_144 - policy.reserveTokens;
-  const soft = blocking - policy.backgroundTokens;
-  assert.ok(soft < SOFT_TARGET_TOKENS);
-  assert.ok(blocking < HARD_TARGET_TOKENS);
+  const background = blocking - policy.backgroundTokens;
+  assert.ok(background < BACKGROUND_TARGET_TOKENS);
+  assert.ok(blocking < BLOCKING_TARGET_TOKENS);
   assert.ok(policy.reserveTokens < DEFAULT_RESERVE_TOKENS);
   assert.ok(policy.keepRecentTokens < DEFAULT_KEEP_RECENT_TOKENS);
-  assert.ok(soft > 0 && soft < blocking);
+  assert.ok(background > 0 && background < blocking);
 });
 
 it("keeps every threshold integral, ordered and nonnegative across context sizes", () => {
@@ -58,9 +58,9 @@ it("keeps every threshold integral, ordered and nonnegative across context sizes
       assert.ok(Number.isInteger(value) && value >= 0, `${value} at ${window}`);
     }
     const blocking = window - policy.reserveTokens;
-    const soft = blocking - policy.backgroundTokens;
+    const background = blocking - policy.backgroundTokens;
     assert.ok(blocking > 0 && blocking <= window);
-    assert.ok(soft >= 0 && soft <= blocking);
+    assert.ok(background >= 0 && background < blocking);
     assert.ok(policy.keepRecentTokens > 0 && policy.keepRecentTokens <= window);
   }
 });
@@ -73,8 +73,8 @@ it("leaves invalid and tiny windows to Durable's defaults", () => {
 
 it("uses custom targets while preserving the proportional caps", () => {
   const policy = policyForContext(LARGE_WINDOW, {
-    softTargetTokens: 256 * 1024,
-    hardTargetTokens: 1024 * 1024,
+    backgroundTargetTokens: 256 * 1024,
+    blockingTargetTokens: 1024 * 1024,
   });
   assert.deepEqual(policy, {
     enabled: true,
@@ -86,13 +86,13 @@ it("uses custom targets while preserving the proportional caps", () => {
 
 it("rejects invalid target pairs", () => {
   for (const thresholds of [
-    { softTargetTokens: 0, hardTargetTokens: 768 * 1024 },
-    { softTargetTokens: 512 * 1024, hardTargetTokens: 512 * 1024 },
-    { softTargetTokens: 768 * 1024, hardTargetTokens: 512 * 1024 },
-    { softTargetTokens: Number.NaN, hardTargetTokens: 768 * 1024 },
+    { backgroundTargetTokens: 0, blockingTargetTokens: 768 * 1024 },
+    { backgroundTargetTokens: 512 * 1024, blockingTargetTokens: 512 * 1024 },
+    { backgroundTargetTokens: 768 * 1024, blockingTargetTokens: 512 * 1024 },
+    { backgroundTargetTokens: Number.NaN, blockingTargetTokens: 768 * 1024 },
     {
-      softTargetTokens: Number.MAX_SAFE_INTEGER,
-      hardTargetTokens: Number.MAX_SAFE_INTEGER + 1,
+      backgroundTargetTokens: Number.MAX_SAFE_INTEGER,
+      blockingTargetTokens: Number.MAX_SAFE_INTEGER + 1,
     },
   ]) {
     assert.equal(policyForContext(LARGE_WINDOW, thresholds), undefined);
