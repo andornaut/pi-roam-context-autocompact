@@ -3,7 +3,7 @@
 [![Test](https://github.com/andornaut/pi-roam-context-autocompact/actions/workflows/test.yml/badge.svg?branch=main&event=push)](https://github.com/andornaut/pi-roam-context-autocompact/actions/workflows/test.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/license/MIT)
 
-Keep model contexts from growing too large with catalog-aware, advisory compaction. Large context windows start background compaction around **512 KiB** and retain a later blocking threshold around **768 KiB** by default. Smaller windows scale both thresholds down.
+Pi Roam plugin that compacts long conversations in the background, with limits scaled to each model's context window. Large context windows start background compaction around **512 KiB** and retain a later blocking threshold around **768 KiB** by default. Smaller windows scale both thresholds down.
 
 ## Features
 
@@ -43,13 +43,15 @@ The defaults are `B = 512 KiB` and `H = 768 KiB`.
 
 ## Installation
 
-With Pi Roam running, install the plugin from this repository. The command asks for confirmation; noninteractive use requires `--yes`:
+With Pi Roam running, install the plugin. The command asks for confirmation; noninteractive use requires `--yes`:
 
 ```bash
-pi-roam plugin install git:github.com/andornaut/pi-roam-context-autocompact
+pi-roam plugin install npm:@andornaut/pi-roam-context-autocompact
 ```
 
 Restart Pi Roam if the Plugins page requests it. A foreground server started with `pi-roam server` must be restarted by its operator.
+
+This is a Pi Roam plugin. `pi install` does not load it into the `pi` CLI.
 
 ## Configuration
 
@@ -61,6 +63,10 @@ Open the seeded **Context autocompact** thing's **Settings** face in **Things** 
 Each field saves on blur. The background target must be smaller than the blocking threshold; the server validates every update and writes the pair atomically. Values range from 1 through 1,048,576 KiB. Workers follow changes live and recompute overrides for models they have already learned, without per-session setup or a restart.
 
 These are advisory estimates, not a hard context-size cap. Provider token counts and Pi's estimates can differ.
+
+## Usage
+
+The plugin works in every session without any action. To see or change the limits, open the **Context autocompact** thing's **Settings** face.
 
 ## Privacy and safety
 
@@ -74,13 +80,20 @@ The first request after a worker reload learns the runtime catalog. Until then, 
 
 ## Developing
 
-Requires Node.js `26.15.1` or later, Make, Bash, Git, GNU coreutils/findutils and Docker. CI uses Docker `29.10.2`. Container checks follow the [container check contract](./docs/container-checks.md).
+Requires Node.js `26.15.1` or later, GNU Make, Bash, Git, GNU coreutils/findutils, POSIX awk and Docker. CI uses Docker `29.10.2`. Container checks follow the [container check contract](./docs/container-checks.md).
 
 ```bash
 make check  # Static checks, all tests, markdownlint, ShellCheck and package dry run
 make lint   # Static checks, markdownlint and ShellCheck
 make test   # Unit and browser tests
 make build  # Package dry run
+```
+
+To install from a local checkout:
+
+```bash
+npm install --ignore-scripts
+pi-roam plugin install .
 ```
 
 ## License

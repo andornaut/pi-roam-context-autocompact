@@ -1,8 +1,9 @@
 {
   "name": "@andornaut/pi-roam-context-autocompact",
   "version": "0.1.0",
-  "description": "Keep model contexts bounded with catalog-aware background compaction at a soft target and a later hard threshold.",
+  "description": "Pi Roam plugin that compacts long conversations in the background, with limits scaled to each model's context window.",
   "license": "MIT",
+  "author": "andornaut",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/andornaut/pi-roam-context-autocompact.git"
@@ -11,12 +12,15 @@
     "url": "https://github.com/andornaut/pi-roam-context-autocompact/issues"
   },
   "homepage": "https://github.com/andornaut/pi-roam-context-autocompact#readme",
+  "publishConfig": {
+    "access": "public"
+  },
   "keywords": [
+    "pi-package",
     "pi-roam",
-    "plugin",
+    "pi-roam-plugin",
     "compaction",
-    "context",
-    "llm"
+    "context-window"
   ],
   "type": "module",
   "exports": {

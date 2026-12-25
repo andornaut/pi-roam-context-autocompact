@@ -79,7 +79,7 @@ function checked(
   if (backgroundKiB >= blockingKiB) {
     throw invalid(
       "args",
-      "pi-roam-context-autocompact: background must be smaller than blocking",
+      "andornaut.context-autocompact: background must be smaller than blocking",
       {
         message: messages.message("thresholdOrder"),
       },
