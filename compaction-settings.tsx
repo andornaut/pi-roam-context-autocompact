@@ -1,5 +1,11 @@
 // The two threshold fields. Each writes its own value on blur, so another person's edit to the other field is kept.
-import { Input, Stack, Text } from "@earendil-works/elanor-react";
+import {
+  Field,
+  Fieldset,
+  Input,
+  Stack,
+  Text,
+} from "@earendil-works/elanor-react";
 import {
   type Access,
   ErrorLine,
@@ -16,7 +22,7 @@ import { messages } from "./messages.ts";
 /** What the part reads: its registration's `read` (`web.tsx`). */
 export const SETTINGS_READ = ["backgroundKiB", "blockingKiB"] as const;
 
-type Field = "backgroundKiB" | "blockingKiB";
+type FieldName = "backgroundKiB" | "blockingKiB";
 type Edit = Access<typeof CompactionSettingsKind.contract, "edit"> | undefined;
 
 /** The install-wide thresholds, editable where Edit is granted and read-only elsewhere. */
@@ -33,27 +39,32 @@ export function CompactionSettingsForm({
   return (
     <Stack gap="small" data-compaction-settings="">
       <RowNote>{t("settingsNote")}</RowNote>
-      <ThresholdField
-        field="backgroundKiB"
-        label={t("backgroundLabel")}
-        help={t("backgroundHelp")}
-        value={backgroundKiB}
-        edit={edit}
-        action={background}
-      />
-      <ThresholdField
-        field="blockingKiB"
-        label={t("blockingLabel")}
-        help={t("blockingHelp")}
-        value={blockingKiB}
-        edit={edit}
-        action={blocking}
-      />
+      <Fieldset.Root>
+        <Fieldset.Legend>{t("thresholdsLegend")}</Fieldset.Legend>
+        <Stack gap="small">
+          <ThresholdField
+            field="backgroundKiB"
+            label={t("backgroundLabel")}
+            help={t("backgroundHelp")}
+            value={backgroundKiB}
+            edit={edit}
+            action={background}
+          />
+          <ThresholdField
+            field="blockingKiB"
+            label={t("blockingLabel")}
+            help={t("blockingHelp")}
+            value={blockingKiB}
+            edit={edit}
+            action={blocking}
+          />
+        </Stack>
+      </Fieldset.Root>
     </Stack>
   );
 }
 
-/** One numeric KiB field, written on blur with the same draft rules as the tally goal example. */
+/** One numeric KiB field, written on blur and read-only during its own write. */
 function ThresholdField({
   action,
   edit,
@@ -62,7 +73,7 @@ function ThresholdField({
   label,
   value,
 }: {
-  readonly field: Field;
+  readonly field: FieldName;
   readonly label: string;
   readonly help: string;
   readonly value: number;
@@ -72,10 +83,10 @@ function ThresholdField({
   const { t } = useMessages(messages);
   const [draft, setDraft] = useState<string>();
   const save = async () => {
-    if (edit === undefined || draft === undefined) {
+    if (edit === undefined || draft === undefined || action.pending) {
       return;
     }
-    if (draft === String(value) && !action.pending) {
+    if (draft === String(value)) {
       setDraft(undefined);
       return;
     }
@@ -84,14 +95,14 @@ function ThresholdField({
       field === "backgroundKiB"
         ? { backgroundKiB: Number(sent) }
         : { blockingKiB: Number(sent) };
-    const result = await action.overlap((ctx) => edit.configure(change, ctx));
+    const result = await action.run((ctx) => edit.configure(change, ctx));
     if (result.kind === "done") {
       setDraft((now) => (now === sent ? undefined : now));
     }
   };
   return (
-    <Stack gap="xxSmall">
-      <Text>{label}</Text>
+    <Field.Root invalid={action.error !== undefined}>
+      <Field.Label>{label}</Field.Label>
       {edit === undefined ? (
         <Text>{t("thresholdValue", value)}</Text>
       ) : (
@@ -102,10 +113,11 @@ function ThresholdField({
           inputMode="numeric"
           onChange={(event) => setDraft(event.currentTarget.value)}
           onBlur={save}
+          readOnly={action.pending}
         />
       )}
-      <RowNote>{help}</RowNote>
+      <Field.Description>{help}</Field.Description>
       <ErrorLine text={action.error} />
-    </Stack>
+    </Field.Root>
   );
 }

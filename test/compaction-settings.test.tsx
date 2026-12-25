@@ -44,6 +44,7 @@ async function opened(
   backgroundKiB: ReturnType<typeof standInValue<number>>,
   blockingKiB: ReturnType<typeof standInValue<number>>,
   ticks: readonly string[] = ["read", "edit"],
+  validate?: (change: SettingsChange) => unknown,
 ): Promise<PageStandIns> {
   page = await pageStandIns(
     {
@@ -66,6 +67,7 @@ async function opened(
           backgroundKiB: () => backgroundKiB.watch(self),
           blockingKiB: () => blockingKiB.watch(self),
           configure: async (change) => {
+            await validate?.(change);
             if (change.backgroundKiB !== undefined) {
               backgroundKiB.set(change.backgroundKiB);
             }
@@ -87,12 +89,18 @@ async function opened(
 }
 
 /** The Settings part, held as its host holds it. */
-function Settings({ kept = null }: { readonly kept?: KeptFrom | null }) {
+function Settings({
+  kept = null,
+  readOnly = false,
+}: {
+  readonly kept?: KeptFrom | null;
+  readonly readOnly?: boolean;
+}) {
   const hold = useThing(CompactionSettingsKind, pi, settings, SETTINGS_READ);
   return hold.kind === "ready" ? (
     <CompactionSettingsForm
       held={hold.held}
-      readOnly={false}
+      readOnly={readOnly}
       kept={kept}
       route={NO_ROUTE}
       thing={settings}
@@ -104,12 +112,15 @@ function Settings({ kept = null }: { readonly kept?: KeptFrom | null }) {
 const field = (name: "backgroundKiB" | "blockingKiB") =>
   document.querySelector<HTMLInputElement>(`[data-threshold="${name}"]`);
 
+type SettingsChange = {
+  readonly backgroundKiB?: number;
+  readonly blockingKiB?: number;
+};
+
 const configures = (on: PageStandIns) =>
   on.log.calls
     .filter(({ method }) => method === "configure")
-    .map(
-      ({ args }) => args as { backgroundKiB?: number; blockingKiB?: number },
-    );
+    .map(({ args }) => args as SettingsChange);
 
 it("shows the defaults in the thing's Settings face and writes each edited field on blur", async () => {
   const backgroundKiB = standInValue<number>(512);
@@ -143,6 +154,84 @@ it("shows the defaults in the thing's Settings face and writes each edited field
   assert.deepEqual(on.errors, []);
 });
 
+it("groups the ordered fields with an accessible legend and no Save button", async () => {
+  const on = await opened(
+    <Settings />,
+    standInValue<number>(512),
+    standInValue<number>(768),
+  );
+  await waitFor(() => assert.equal(field("backgroundKiB")?.value, "512"));
+
+  const group = on.screen.getByRole("group", {
+    name: "Compaction thresholds",
+  });
+  assert.equal(group.tagName, "FIELDSET");
+  const legendId = group.getAttribute("aria-labelledby");
+  assert.ok(legendId);
+  assert.equal(
+    document.getElementById(legendId)?.textContent,
+    "Compaction thresholds",
+  );
+  assert.equal(group.contains(field("backgroundKiB")), true);
+  assert.equal(group.contains(field("blockingKiB")), true);
+  assert.equal(
+    group.textContent?.includes(
+      "Start background compaction above this estimated context size.",
+    ),
+    true,
+  );
+  assert.equal(
+    group.textContent?.includes(
+      "Wait for compaction above this estimated context size before the next request.",
+    ),
+    true,
+  );
+  assert.equal(on.screen.queryByRole("button", { name: /save/i }), null);
+  assert.deepEqual(on.errors, []);
+});
+
+it("keeps a refused draft and stored values, then retries a valid value", async () => {
+  const backgroundKiB = standInValue<number>(512);
+  const blockingKiB = standInValue<number>(768);
+  const orderError =
+    "Background target must be smaller than the blocking safety threshold.";
+  const on = await opened(
+    <Settings />,
+    backgroundKiB,
+    blockingKiB,
+    ["read", "edit"],
+    (change) => {
+      const background = change.backgroundKiB ?? backgroundKiB.value;
+      const blocking = change.blockingKiB ?? blockingKiB.value;
+      if (background >= blocking) {
+        throw new Error(orderError);
+      }
+    },
+  );
+  await waitFor(() => assert.equal(field("backgroundKiB")?.value, "512"));
+
+  await on.user.clear(field("backgroundKiB")!);
+  await on.user.type(field("backgroundKiB")!, "768");
+  await on.user.tab();
+  await on.screen.findByText(orderError);
+  assert.equal(backgroundKiB.value, 512);
+  assert.equal(blockingKiB.value, 768);
+  assert.equal(field("backgroundKiB")?.value, "768");
+  assert.equal(field("backgroundKiB")?.readOnly, false);
+
+  await on.user.clear(field("backgroundKiB")!);
+  await on.user.type(field("backgroundKiB")!, "256");
+  await on.user.tab();
+  await waitFor(() => assert.equal(backgroundKiB.value, 256));
+  await waitFor(() => assert.equal(on.screen.queryByText(orderError), null));
+  assert.equal(blockingKiB.value, 768);
+  assert.deepEqual(configures(on), [
+    { backgroundKiB: 768 },
+    { backgroundKiB: 256 },
+  ]);
+  assert.deepEqual(on.errors, []);
+});
+
 it("writes nothing on a focus and blur alone and follows an outside update", async () => {
   const backgroundKiB = standInValue<number>(512);
   const blockingKiB = standInValue<number>(768);
@@ -157,12 +246,77 @@ it("writes nothing on a focus and blur alone and follows an outside update", asy
   assert.deepEqual(on.errors, []);
 });
 
+it("prevents duplicate same-field writes while the other field saves independently", async () => {
+  const backgroundKiB = standInValue<number>(512);
+  const blockingKiB = standInValue<number>(768);
+  const pending = Promise.withResolvers<null>();
+  const on = await opened(
+    <Settings />,
+    backgroundKiB,
+    blockingKiB,
+    ["read", "edit"],
+    async (change) => {
+      if (change.backgroundKiB !== undefined) {
+        await pending.promise;
+      }
+    },
+  );
+  await waitFor(() => assert.equal(field("backgroundKiB")?.value, "512"));
+
+  await on.user.clear(field("backgroundKiB")!);
+  await on.user.type(field("backgroundKiB")!, "256");
+  await on.user.tab();
+  await waitFor(() => assert.equal(field("backgroundKiB")?.readOnly, true));
+  assert.equal(field("blockingKiB")?.readOnly, false);
+
+  await on.user.type(field("backgroundKiB")!, "1024");
+  await on.user.tab();
+  assert.deepEqual(configures(on), [{ backgroundKiB: 256 }]);
+  assert.equal(field("backgroundKiB")?.value, "256");
+
+  await on.user.clear(field("blockingKiB")!);
+  await on.user.type(field("blockingKiB")!, "1024");
+  await on.user.tab();
+  await waitFor(() =>
+    assert.deepEqual(configures(on), [
+      { backgroundKiB: 256 },
+      { blockingKiB: 1024 },
+    ]),
+  );
+  assert.equal(backgroundKiB.value, 512);
+  assert.equal(blockingKiB.value, 1024);
+  assert.equal(field("backgroundKiB")?.readOnly, true);
+
+  pending.resolve(null);
+  await waitFor(() => assert.equal(field("backgroundKiB")?.readOnly, false));
+  assert.equal(backgroundKiB.value, 256);
+  assert.equal(blockingKiB.value, 1024);
+  assert.equal(field("backgroundKiB")?.value, "256");
+  assert.deepEqual(on.errors, []);
+});
+
 it("shows labelled values without inputs when Edit is not granted", async () => {
   const on = await opened(
     <Settings />,
     standInValue<number>(512),
     standInValue<number>(768),
     ["read"],
+  );
+  await on.screen.findByText("Background compaction target (KiB)");
+  await on.screen.findByText("Blocking safety threshold (KiB)");
+  await on.screen.findByText("512 KiB");
+  await on.screen.findByText("768 KiB");
+  assert.equal(field("backgroundKiB"), null);
+  assert.equal(field("blockingKiB"), null);
+  assert.deepEqual(configures(on), []);
+  assert.deepEqual(on.errors, []);
+});
+
+it("shows labelled values without inputs when the part is read-only", async () => {
+  const on = await opened(
+    <Settings readOnly />,
+    standInValue<number>(512),
+    standInValue<number>(768),
   );
   await on.screen.findByText("Background compaction target (KiB)");
   await on.screen.findByText("Blocking safety threshold (KiB)");

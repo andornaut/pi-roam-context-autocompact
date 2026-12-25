@@ -6,6 +6,7 @@ export const messages = piRoamContextAutocompactPlugin.messages({
     kindTitle: "Context autocompact",
     tickRead: "Read compaction thresholds",
     tickEdit: "Edit compaction thresholds",
+    thresholdsLegend: "Compaction thresholds",
     settingsNote:
       "Choose when Pi Roam compacts older context. Values are in KiB " +
       "(1 KiB = 1,024 tokens) and are advisory estimates, not exact provider counts. " +
