@@ -58,7 +58,7 @@ async function opened(
           {
             thing: settings,
             kind: CompactionSettingsKind.name,
-            name: "Compaction thresholds",
+            name: "Context autocompact",
             ticks,
           },
         ],
@@ -211,7 +211,7 @@ it("registers the Settings part on the thing page", () => {
   )?.[1] as readonly { kind: string; settings?: unknown }[] | undefined;
   assert.equal(pages?.length, 1);
   assert.equal(pages?.[0]?.kind, CompactionSettingsKind.name);
-  assert.equal(CompactionSettingsKind.info.seed?.name, "Compaction thresholds");
+  assert.equal(CompactionSettingsKind.info.seed?.name, "Context autocompact");
   assert.notEqual(pages?.[0]?.settings, undefined);
 });
 

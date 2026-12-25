@@ -12,6 +12,9 @@ import {
 import { messages } from "./messages.ts";
 import { piRoamContextAutocompactPlugin } from "./plugin.ts";
 
+/** The seeded Settings thing's display name. */
+export const SETTINGS_NAME = "Context autocompact";
+
 /** One threshold in KiB. The maximum keeps token conversion safely below Number's integer limit. */
 export const ThresholdKiB = int({ min: 1, max: 1_048_576 });
 
@@ -56,6 +59,6 @@ export const CompactionSettingsKind = piRoamContextAutocompactPlugin.thing(
       backgroundKiB: opt(ThresholdKiB),
       blockingKiB: opt(ThresholdKiB),
     }),
-    seed: { name: "Compaction thresholds", input: {} },
+    seed: { name: SETTINGS_NAME, input: {} },
   },
 );

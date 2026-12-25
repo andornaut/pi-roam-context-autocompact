@@ -53,7 +53,7 @@ Restart Pi Roam if the Plugins page requests it. A foreground server started wit
 
 ## Configuration
 
-Open the seeded **Compaction thresholds** thing's **Settings** face in **Things** to edit two integer values in KiB (1 KiB = 1,024 tokens):
+Open the seeded **Context autocompact** thing's **Settings** face in **Things** to edit two integer values in KiB (1 KiB = 1,024 tokens):
 
 - **Background compaction target**, default **512 KiB**.
 - **Blocking safety threshold**, default **768 KiB**. This is a safety threshold, not a second background schedule: Durable waits for compaction before the next request above it.
@@ -64,7 +64,7 @@ These are advisory estimates, not a hard context-size cap. Provider token counts
 
 ## Privacy and safety
 
-The plugin reads only runtime model metadata and its two numeric threshold settings: provider-thing id, model id, context window, background KiB and blocking KiB. It reads no credentials or message content, makes no external network requests, and keeps no transcript or model catalog of its own. It owns one seeded **Compaction thresholds** thing whose server value stores only the two KiB numbers.
+The plugin reads only runtime model metadata and its two numeric threshold settings: provider-thing id, model id, context window, background KiB and blocking KiB. It reads no credentials or message content, makes no external network requests, and keeps no transcript or model catalog of its own. It owns one seeded **Context autocompact** thing whose server value stores only the two KiB numbers.
 
 Durable performs compaction and its summarization request. That request counts toward model usage.
 

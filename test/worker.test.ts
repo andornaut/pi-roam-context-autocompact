@@ -195,7 +195,7 @@ it("recomputes existing overrides when a Settings value changes", async () => {
     thing: ids.thing("settings", CompactionSettingsKind),
     ref: {
       granted: new Set(["read"]),
-      name: watchable("Compaction thresholds"),
+      name: watchable("Context autocompact"),
       backgroundKiB,
       blockingKiB,
     },
