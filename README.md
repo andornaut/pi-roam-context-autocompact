@@ -68,7 +68,7 @@ These are advisory estimates, not a hard context-size cap. Provider token counts
 
 ## Usage
 
-The plugin works in every session without any action. To see or change the limits, open the **Context autocompact** thing's **Settings** face.
+The plugin works in every session without any action.
 
 ## Privacy and safety
 
