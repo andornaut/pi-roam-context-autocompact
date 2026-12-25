@@ -83,17 +83,6 @@ make test   # Unit and browser tests
 make build  # Package dry run
 ```
 
-For host-side checks without containers:
-
-```bash
-npm install --ignore-scripts
-npx husky
-npm run format
-npm run check
-npm test
-npm run test:page
-```
-
 ## License
 
 [MIT](./LICENSE)
