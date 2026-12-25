@@ -100,6 +100,15 @@ pi-roam plugin install .
 
 CLEANUP (added 2026-12-25): Upgrade `eslint` and `@eslint/js` from 9.39.5 together in `package.json` and `package-lock.json`, and recheck every ESLint plugin before removing this note. Version 9.39.5 is no longer supported.
 
+### Releasing
+
+Set the new version in `package.json`, `package-lock.json` and `plugin.json`, commit it to `main` and wait for its checks. Then push a tag named after the version, which publishes to npm through [trusted publishing](https://docs.npmjs.com/trusted-publishers):
+
+```bash
+git tag -a v1.2.3 -m v1.2.3
+git push origin v1.2.3
+```
+
 ## License
 
 [MIT](./LICENSE)

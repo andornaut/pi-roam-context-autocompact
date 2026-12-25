@@ -1,6 +1,6 @@
 {
   "name": "@andornaut/pi-roam-context-autocompact",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Pi Roam plugin that compacts long conversations in the background, with limits scaled to each model's context window.",
   "license": "MIT",
   "author": "andornaut",
