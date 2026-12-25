@@ -1,5 +1,5 @@
-// The threshold form and central Preferences section on page stand-ins: registration, defaults, writes on blur, live
-// outside updates, and read-only display for missing Edit and file-managed settings.
+// The threshold form on page stand-ins: registration, defaults, writes on blur, live outside updates, and read-only
+// display for missing Edit and file-managed settings.
 import assert from "node:assert/strict";
 import { afterEach, it } from "node:test";
 
@@ -16,10 +16,7 @@ import {
 } from "@earendil-works/pi-roam/v1/testing/page";
 import { useThing } from "@earendil-works/pi-roam/v1/web";
 import { ThingPages } from "@earendil-works/pi-roam/v1/web/kit";
-import {
-  type PreferenceSection,
-  PreferenceSections,
-} from "@earendil-works/pi-roam/v1/web/preferences";
+import { PreferenceSections } from "@earendil-works/pi-roam/v1/web/preferences";
 import { waitFor } from "@testing-library/dom";
 import type { ReactNode } from "react";
 
@@ -29,7 +26,6 @@ import {
 } from "../compaction-settings.tsx";
 import { CompactionSettingsKind } from "../contract.ts";
 import { piRoamContextAutocompactPlugin } from "../plugin.ts";
-import { ContextAutocompactPreferences } from "../preferences.tsx";
 import web from "../web.tsx";
 
 const pi = ids.workspace("pi");
@@ -117,14 +113,10 @@ const configures = (on: PageStandIns) =>
       ({ args }) => args as { backgroundKiB?: number; blockingKiB?: number },
     );
 
-it("shows the defaults in central Preferences and writes each edited field on blur", async () => {
+it("shows the defaults in the thing's Settings face and writes each edited field on blur", async () => {
   const backgroundKiB = standInValue<number>(512);
   const blockingKiB = standInValue<number>(768);
-  const on = await opened(
-    <ContextAutocompactPreferences />,
-    backgroundKiB,
-    blockingKiB,
-  );
+  const on = await opened(<Settings />, backgroundKiB, blockingKiB);
   await waitFor(() => {
     assert.equal(field("backgroundKiB")?.value, "512");
     assert.equal(field("blockingKiB")?.value, "768");
@@ -206,7 +198,7 @@ it("shows labelled values without inputs when a config file keeps the thing", as
   assert.deepEqual(on.errors, []);
 });
 
-it("registers the Settings part for Installation Settings discovery", () => {
+it("registers the Settings part on the thing page", () => {
   const contributions: [unknown, unknown][] = [];
   const self = {
     contribute: (registry: unknown, value: unknown) => {
@@ -223,7 +215,7 @@ it("registers the Settings part for Installation Settings discovery", () => {
   assert.notEqual(pages?.[0]?.settings, undefined);
 });
 
-it("registers the central Preferences section", () => {
+it("does not register a personal Preferences section", () => {
   const contributions: [unknown, unknown][] = [];
   const self = {
     contribute: (registry: unknown, value: unknown) => {
@@ -231,10 +223,8 @@ it("registers the central Preferences section", () => {
     },
   } as unknown as Parameters<typeof web.setup>[1];
   web.setup({} as Parameters<typeof web.setup>[0], self);
-  const sections = contributions.find(
-    ([registry]) => registry === PreferenceSections,
-  )?.[1] as readonly PreferenceSection[] | undefined;
-  assert.equal(sections?.length, 1);
-  assert.equal(sections?.[0]?.name, "context-autocompact");
-  assert.equal(sections?.[0]?.component, ContextAutocompactPreferences);
+  assert.equal(
+    contributions.some(([registry]) => registry === PreferenceSections),
+    false,
+  );
 });
