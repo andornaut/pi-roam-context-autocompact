@@ -53,8 +53,9 @@ import { messages } from "../messages.ts";
 import server, { renameSettingsThing } from "../server.ts";
 
 const ROOT = fileURLToPath(new URL("../", import.meta.url));
-const OLD_ID = "01a29cbd-0e9a-74d2-9ee6-c4ab6a917a99";
-const NEW_ID = "01a2ad73-02dc-72bf-824b-3ce82ce9d76e";
+const OLD_ID = "11111111-1111-4111-8111-111111111111";
+const NEW_ID = "22222222-2222-4222-8222-222222222222";
+const EXTRA_ID = "33333333-3333-4333-8333-333333333333";
 const ROOT_WORKSPACE = "root-fixture";
 const THINGS = "pi.things.store:pi.things.things";
 const PLACES = "pi.things.store:pi.things.places";
@@ -410,6 +411,21 @@ function insertBase(
   );
 }
 
+function dropRevisionKey(db: DatabaseSync): void {
+  db.exec(`
+    ALTER TABLE chord_revisions RENAME TO chord_revisions_keyed;
+    CREATE TABLE chord_revisions (
+      document_id INTEGER NOT NULL,
+      seq INTEGER NOT NULL,
+      kind TEXT NOT NULL CHECK (kind IN ('base', 'delta')),
+      version INTEGER NOT NULL,
+      content TEXT NOT NULL
+    ) STRICT;
+    INSERT INTO chord_revisions SELECT * FROM chord_revisions_keyed;
+    DROP TABLE chord_revisions_keyed;
+  `);
+}
+
 function insertDocument(
   db: DatabaseSync,
   id: number,
@@ -419,6 +435,7 @@ function insertDocument(
   pair: ThresholdPair,
   seq: number,
   revision: number,
+  retiredAt: number | null = null,
 ): void {
   insertRow(
     db,
@@ -446,7 +463,7 @@ function insertDocument(
       thing,
       history,
       seq,
-      null,
+      retiredAt,
       null,
       revision,
       1,
@@ -585,6 +602,22 @@ function openCopy(paths: {
     copy: new DatabaseSync(paths.copyPath),
     backup: new DatabaseSync(paths.backupPath, { readOnly: true }),
   };
+}
+
+function assertPreflightRefusal(
+  paths: { readonly copyPath: string; readonly backupPath: string },
+  before: unknown,
+  expected: RegExp,
+): void {
+  const { backup, copy } = openCopy(paths);
+  try {
+    assert.throws(() => preflightDualStateCopy(copy, OPTIONS), expected);
+    assert.deepEqual(snapshot(paths.copyPath), before);
+    assert.deepEqual(snapshot(paths.backupPath), before);
+  } finally {
+    copy.close();
+    backup.close();
+  }
 }
 
 it("evaluates equal dual rows and documents while preserving the verified backup", async (t) => {
@@ -810,31 +843,109 @@ it("refuses a duplicate live document address without changing the snapshots", a
   }
 });
 
-for (const label of ["old", "new"] as const) {
-  it(`refuses pending ${label} writes without changing the snapshots`, async (t) => {
-    const paths = await scratch(t, {}, (db) => {
-      const plugin = label === "old" ? OLD_PLUGIN : NEW_PLUGIN;
-      insertRow(
-        db,
-        "chord_outbox",
-        ["seq", "format", "next_id", "writes"],
-        [21, 1, 50, JSON.stringify({ owner: `${plugin}.thresholds` })],
-      );
-    });
-    const before = snapshot(paths.copyPath);
-    const { backup, copy } = openCopy(paths);
-    try {
-      await assert.rejects(
-        async () => evaluateDualStateCopy(copy, backup, OPTIONS),
-        new RegExp(`pending ${label} writes`),
-      );
-      assert.deepEqual(snapshot(paths.copyPath), before);
-      assert.deepEqual(snapshot(paths.backupPath), before);
-    } finally {
-      copy.close();
-      backup.close();
-    }
+it("refuses an additional old thing identity", async (t) => {
+  const paths = await scratch(t, {}, (db) => {
+    insertThing(db, EXTRA_ID, OLD_KIND, "Extra old", false);
   });
+  assertPreflightRefusal(
+    paths,
+    snapshot(paths.copyPath),
+    new RegExp(`additional old thing identity: ${EXTRA_ID}`),
+  );
+});
+
+it("refuses an additional new place identity", async (t) => {
+  const paths = await scratch(t, {}, (db) => {
+    insertRow(
+      db,
+      PLACES,
+      ["thing", "workspace", "kind"],
+      [EXTRA_ID, ROOT_WORKSPACE, NEW_KIND],
+    );
+  });
+  assertPreflightRefusal(
+    paths,
+    snapshot(paths.copyPath),
+    new RegExp(`additional new place identity: ${EXTRA_ID}`),
+  );
+});
+
+it("refuses an additional old document identity", async (t) => {
+  const paths = await scratch(t, {}, (db) => {
+    insertDocument(db, 9, OLD_VALUE, EXTRA_ID, "none", OTHER_PAIR, 12, 1);
+  });
+  assertPreflightRefusal(
+    paths,
+    snapshot(paths.copyPath),
+    /additional old document identity at live address: 9/,
+  );
+});
+
+it("refuses a retired target at the new document identity", async (t) => {
+  const paths = await scratch(t, {}, (db) => {
+    insertDocument(
+      db,
+      9,
+      NEW_VALUE,
+      NEW_ID,
+      "rewindable",
+      OTHER_PAIR,
+      12,
+      1,
+      15,
+    );
+  });
+  assertPreflightRefusal(
+    paths,
+    snapshot(paths.copyPath),
+    /additional new document identity at retired target: 9/,
+  );
+});
+
+it("refuses a duplicate document revision sequence", async (t) => {
+  const paths = await scratch(t, {}, (db) => {
+    dropRevisionKey(db);
+    insertBase(db, 8, 11, OTHER_PAIR);
+  });
+  assertPreflightRefusal(
+    paths,
+    snapshot(paths.copyPath),
+    /revision sequence collision for document 8 at seq 11/,
+  );
+});
+
+for (const label of ["old", "new"] as const) {
+  for (const key of ["plugin", "thing"] as const) {
+    const identity = key === "thing" ? "thing ID" : "plugin identity";
+    it(`refuses pending ${label} writes keyed by ${identity}`, async (t) => {
+      const paths = await scratch(t, {}, (db) => {
+        const plugin = label === "old" ? OLD_PLUGIN : NEW_PLUGIN;
+        const writes =
+          key === "plugin"
+            ? { owner: `${plugin}.thresholds` }
+            : { thing: label === "old" ? OLD_ID : NEW_ID };
+        insertRow(
+          db,
+          "chord_outbox",
+          ["seq", "format", "next_id", "writes"],
+          [21, 1, 50, JSON.stringify(writes)],
+        );
+      });
+      const before = snapshot(paths.copyPath);
+      const { backup, copy } = openCopy(paths);
+      try {
+        await assert.rejects(
+          async () => evaluateDualStateCopy(copy, backup, OPTIONS),
+          new RegExp(`pending ${label} writes`),
+        );
+        assert.deepEqual(snapshot(paths.copyPath), before);
+        assert.deepEqual(snapshot(paths.backupPath), before);
+      } finally {
+        copy.close();
+        backup.close();
+      }
+    });
+  }
 }
 
 it("rolls back the full snapshot after a late old-row removal failure", async (t) => {

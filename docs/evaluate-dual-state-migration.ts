@@ -242,6 +242,43 @@ function readChain(
   };
 }
 
+function assertNoAdditionalRowIdentities(
+  db: DatabaseSync,
+  table: string,
+  noun: "thing" | "place",
+  options: DualStateOptions,
+): void {
+  const extra = one(
+    db,
+    `SELECT thing, kind FROM ${quote(table)} WHERE kind IN (?, ?) ` +
+      "AND thing NOT IN (?, ?) LIMIT 1",
+    OLD_KIND,
+    NEW_KIND,
+    options.oldThing,
+    options.newThing,
+  );
+  if (extra !== undefined) {
+    const label = extra.kind === OLD_KIND ? "old" : "new";
+    throw new Error(
+      `additional ${label} ${noun} identity: ${String(extra.thing)}`,
+    );
+  }
+}
+
+function assertRevisionSequencesUnique(db: DatabaseSync): void {
+  const collision = one(
+    db,
+    "SELECT document_id, seq FROM chord_revisions " +
+      "GROUP BY document_id, seq HAVING COUNT(*) > 1 LIMIT 1",
+  );
+  if (collision !== undefined) {
+    throw new Error(
+      `revision sequence collision for document ${String(collision.document_id)} at seq ${String(collision.seq)}`,
+    );
+  }
+}
+
+// Roles, ticks, and other references are outside this exact table inventory and require separate preflight.
 function readPlan(
   db: DatabaseSync,
   options: DualStateOptions,
@@ -284,25 +321,42 @@ function readPlan(
   if (addressCollision !== undefined) {
     throw new Error("live chord document address collision");
   }
+  assertRevisionSequencesUnique(db);
+  assertNoAdditionalRowIdentities(db, THINGS, "thing", options);
+  assertNoAdditionalRowIdentities(db, PLACES, "place", options);
   assertNoPendingWrites(db, "old", OLD_PLUGIN, options.oldThing);
   assertNoPendingWrites(db, "new", NEW_PLUGIN, options.newThing);
   const old = readChain(db, "old", options);
   const current = readChain(db, "new", options);
-  const linked = rows(
+  const documents = rows(
     db,
-    "SELECT id FROM chord_documents WHERE retired_at IS NULL AND key IN (?, ?) " +
-      "AND owner IN (?, ?) AND kind IN (?, ?)",
-    options.oldThing,
-    options.newThing,
+    "SELECT id, owner, kind, retired_at FROM chord_documents " +
+      "WHERE owner IN (?, ?) OR kind IN (?, ?)",
     OLD_VALUE,
     NEW_VALUE,
     OLD_VALUE,
     NEW_VALUE,
   );
+  const expectedDocuments = new Set([old.documentId, current.documentId]);
+  for (const document of documents) {
+    const id = integer(document.id, "document id");
+    if (expectedDocuments.has(id)) {
+      continue;
+    }
+    const label =
+      document.owner === OLD_VALUE || document.kind === OLD_VALUE
+        ? "old"
+        : "new";
+    const target =
+      document.retired_at === null ? "live address" : "retired target";
+    throw new Error(
+      `additional ${label} document identity at ${target}: ${id}`,
+    );
+  }
   if (
-    linked.length !== 2 ||
-    !linked.some((row) => row.id === old.documentId) ||
-    !linked.some((row) => row.id === current.documentId)
+    documents.length !== 2 ||
+    !documents.some((row) => row.id === old.documentId) ||
+    !documents.some((row) => row.id === current.documentId)
   ) {
     throw new Error("dual chain document address or cross-link collision");
   }
