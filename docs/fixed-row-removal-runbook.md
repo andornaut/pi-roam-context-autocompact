@@ -82,13 +82,27 @@ That rehearsal has explicit limits:
 
 The 05:28 backup is not sufficient. A patched diagnostic run is not official artifact evidence. Main must independently review and gate the exact live-option artifacts, integrate them, and arrange the repeated official rehearsal.
 
+## Public verification access and labels
+
+The designated visual principal is Andornaut's signed-in Pi Roam page, acting through ansible-ctrl's question tool. The lead agent session is not the principal and has no UI verification role. No access change for that session is needed or permitted. Its current `may=[read]` visibility, inert Root, and lack of kind tools do not provide threshold-pair or central-discovery evidence, and agent UI verification remains unavailable. If the designated principal cannot demonstrate the required reads, an authorized principal or owner-approved access is required and the procedure stops.
+
+Before each pre-stop and post-start verification, record objective proof of actual read access at that time: principal identity, timestamp, exact running source revision, and a question-tool transcript or equivalent visual record showing successful reads of both threshold fields and central Settings entries. Role labels, `may=[read]`, an inert Root, or tool exposure alone do not prove access. No plugin update or apply is permitted between access confirmation and ansible-ctrl's report.
+
+Use the source-verified labels and record the observed values and counts in the operator evidence log:
+
+- Pre-stop Things navigation is `Things -> Root -> two Context autocompact rows -> Settings face`. Read both rows and the fields `Background compaction target (KiB)` and `Blocking safety threshold (KiB)`. Record both pairs and names, their equality, and the two-row count.
+- Central discovery uses the central listed app navigation `Plugin settings -> Root -> Context autocompact entries with embedded Settings forms`. Record the visible entries and embedded Settings forms.
+- Post-start, record the actual surviving Settings face rather than assuming the pre-stop two-row label remains. Require exactly one visible Settings thing, the unchanged pair and name, and central discovery of the surviving Context autocompact entry with its embedded Settings form.
+
+The reported current running source at this correction is `01926a4585b981fc0da5bb95ec07d9903a7803a3`. Record the actual source again at each confirmation and at post-start. This hash does not prove the reviewed live-option revision is running and does not satisfy the exact-running-revision condition by itself.
+
 ## Conditional real-run checklist
 
 Every pre-execution item requires objective recorded evidence before migration. If any pre-execution item is missing or fails, `--live-store` remains unauthorized. Migration, start, and post-start items require evidence at their scheduled steps. The owner selected the expanded conditional scope, including the listed leftover text and the direct-SQL procedure, subject to all conditions being evidenced.
 
 1. **Reviewed live-option artifacts and repeated rehearsal.** Record the exact live-option commit and all three file hashes, main's independent gate result, and a repeated official rehearsal on those exact artifacts. The rehearsal evidence must include table and row counts, only the five intended deletions, identical restore, and refused second migrate.
-2. **Named operator, public-API principal, release, and idle boundary.** Record the named operator, the named public-API principal, the exact release, and the idle maintenance boundary with its start, end, and objective idle evidence. Placeholders in this document are not evidence.
-3. **Pre-stop public baseline.** After items 1 and 2 and before the idle stop, the authorized public-API principal records the fresh survivor pair, name, visible Settings count, and central Plugin settings discovery baseline. Record the timestamp, counts, and comparison evidence. This public baseline is not a substitute for offline preflight.
+2. **Named operator, public-API principal, release, and idle boundary.** Record the named operator, the designated public-API principal, the exact release, the idle maintenance boundary with its start, end, and objective idle evidence, and the initial actual-read-access evidence required by the public verification section. Placeholders in this document are not evidence.
+3. **Pre-stop public baseline with proven access.** After items 1 and 2 and before the idle stop, the designated principal must satisfy the access-evidence requirements above, then use the supplied Things and central labels to record the fresh survivor pairs and names, their equality, the two-row visible Settings count, and the central Plugin settings discovery baseline. Record the timestamp and question-tool evidence. If actual read access cannot be proven, stop and do not substitute the lead session or infer access. This public baseline is not a substitute for offline preflight.
 4. **Idle stop and service configuration.** At the approved idle boundary, ansible-ctrl records the `systemctl --user pi-roam.service stop` action, the `Restart=always` configuration, and service statuses and counts. The agent receives statuses and counts only. The service remains stopped through backup, restore proof, offline preflight, migration, and postflight. Start occurs only after successful postflight or under the failure recovery procedure below.
 5. **Fresh full backup and tool backup.** After the idle stop, ansible-ctrl creates a fresh full backup of `~/.local/share/pi/pis/default` in a new `0700` folder under `~/.local/state/pi-roam-migrations`, plus the tool server-store backup. Record the new folder mode, fresh timestamp, complete file manifest, file counts and hashes, source and backup identity, and distinct paths. The older 05:28 backup cannot satisfy this item.
 6. **Pre-execution rollback proof in a separate location.** Restore the fresh full backup to a separate new location and compare every file byte for byte, including any database sidecars present. Record the manifest comparison and restore counts. The original store remains untouched. The candidate `restore` command only creates a new distinct copy and does not replace the original store. This proof is not failure recovery.
@@ -96,12 +110,12 @@ Every pre-execution item requires objective recorded evidence before migration. 
 8. **Whole-store reference classification and owner acceptance.** Record the classification of every old and new reference across the whole store, including the leftover text listed in message `6af784b3-4c67-4d21-8446-b7360361ec02`: Markdown revisions and plugin-state, control, sessions, workspaces, and requests records. Record counts and locations and the owner's explicit acceptance of each leftover reference. No reference may be deleted implicitly.
 9. **Direct-SQL procedure acceptance.** Record the owner's explicit acceptance of direct SQL without Chord outbox replication and of the exact direct-SQL procedure. This acceptance does not replace the post-start runtime, worker, outbox, or retirement-job checks.
 10. **Approved live-option migrate and postflight.** Only after items 1 through 9 are evidenced may ansible-ctrl execute the exact reviewed live-option migrate with `--live-store` and the fresh tool backup. Record the `live-server-store-only` report scope, the five intended deletions, backup correspondence, transaction and revision-predicate checks, integrity and foreign-key results, postflight counts, and refused rerun. The agent does not execute the migration.
-11. **Start and expanded verification.** After successful postflight, ansible-ctrl performs the approved `systemctl --user pi-roam.service start` action with `Restart=always`. The authorized public-API principal repeats the survivor pair, name, visible Settings count, and central Plugin settings discovery verification together with the following objective checks:
-    - Unchanged new threshold pair and display name, exactly one visible Settings thing, and central Plugin settings discovery matching the item 3 baseline.
+11. **Start and expanded verification with proven access.** After successful postflight, ansible-ctrl performs the approved `systemctl --user pi-roam.service start` action with `Restart=always`. Before repeating visual verification, record fresh objective proof of the designated principal's actual read access for the exact running source. No plugin update or apply is permitted between that confirmation and ansible-ctrl's report. The designated principal repeats the survivor pair, name, visible Settings count, and central Plugin settings discovery verification using the actual surviving Settings face and the supplied central label, together with the following objective checks:
+    - Unchanged new threshold pair and display name from item 3, exactly one visible Settings thing, and central discovery of the surviving Context autocompact entry with its embedded Settings form.
     - Old-row absence in the server store and every worker store.
     - The loaded plugin and workers, with every worker store checked.
     - Relevant outbox rows and retirement jobs, including their counts and completion state.
-    - The exact running source revision matching the reviewed live-option release.
+    - The exact running source revision matching the reviewed live-option release. The reported current hash in the access section is not a substitute for this evidence.
 
 A normal start alone does not prove cache invalidation, central discovery, worker state, or retirement-job completion. Each item requires its own recorded check.
 
@@ -112,11 +126,11 @@ Any failed pre-execution condition stops the procedure and leaves the original s
 ## Required sequence
 
 1. Repeated rehearsal and the named release come first.
-2. Before the idle stop, the authorized public-API principal records the fresh survivor pair, name, visible Settings count, and central discovery baseline.
+2. Before the idle stop, the designated public-API principal records the fresh survivor pair, name, two-row visible Settings count, and central discovery baseline only after objective proof of actual read access.
 3. Stop at the idle boundary, create the fresh full and tool backups, and prove separate-location restore.
 4. Run fresh offline preflight on a copy of the fresh backup and complete reference classification and direct-SQL acceptance.
 5. Only then may the approved live-option migrate and postflight occur.
-6. After start, repeat public survivor pair, name, and central discovery verification together with old-row absence, worker stores, loaded plugin and workers, outbox or retirement jobs, and the exact running revision.
+6. After start, repeat public survivor pair, name, and central discovery verification only after fresh proof of actual read access, together with exactly one visible Settings thing, old-row absence, worker stores, loaded plugin and workers, outbox or retirement jobs, and the exact running revision. No plugin update or apply is permitted between confirmation and ansible-ctrl's report.
 
 The agent coordinates and receives statuses and counts only; ansible-ctrl executes every real-run action. No restore may replace a store through the candidate `restore` command. External failure recovery is permitted only under the conditional approval described above.
 
