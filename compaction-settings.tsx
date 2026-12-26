@@ -695,15 +695,7 @@ export function CompactionSettingsForm({
       },
       editedDraft,
     );
-  const commitOnBlur = (event?: FocusEvent<HTMLInputElement>) => {
-    const target = event?.relatedTarget;
-    if (
-      target instanceof Element &&
-      target.closest("[data-preview-control]") !== null
-    ) {
-      pointerActionRef.current = false;
-      return;
-    }
+  const commitOnBlur = () => {
     if (pointerActionRef.current) {
       pointerActionRef.current = false;
       return;
@@ -727,9 +719,7 @@ export function CompactionSettingsForm({
         const target = event.target;
         pointerActionRef.current =
           target instanceof Element &&
-          target.closest(
-            "[data-commit-immediately], [data-preview-control]",
-          ) !== null;
+          target.closest("[data-commit-immediately]") !== null;
       }}
       onPointerUpCapture={() => {
         pointerActionRef.current = false;

@@ -633,11 +633,16 @@ it("keeps invalid text drafts for retry and writes the corrected complete value"
     ["read", "edit"],
     withOverrides([override("opus")]),
   );
+  const invalidMessage = "Enter a valid JavaScript regular expression.";
   await waitFor(() => assert.equal(pattern(0)?.value, "opus"));
   await on.user.clear(pattern(0)!);
   await on.user.type(pattern(0)!, "[[");
   await on.user.tab();
-  await on.screen.findByText("Enter a valid JavaScript regular expression.");
+  await within(preview(0)).findByText(invalidMessage);
+  assert.equal(
+    (await on.screen.findByRole("alert")).textContent,
+    invalidMessage,
+  );
   assert.equal(writes(on).length, 0);
   assert.equal(pattern(0)?.value, "[");
 
@@ -1054,14 +1059,13 @@ it("debounces live draft previews without writes and refreshes on blur before th
   );
   assert.equal(writes(on).length, 0);
 
-  await on.user.click(pattern(0)!);
-  await on.user.click(previewSummary(0)!);
-  assert.equal(writes(on).length, 0);
-
   fireEvent.input(pattern(0)!, { target: { value: "friendly" } });
   assert.equal(preview(0).dataset.matchState, "updating");
+  assert.equal(writes(on).length, 0);
   fireEvent.blur(pattern(0)!);
-  assert.equal(previewSummary(0)?.textContent, "1 match, 1 applied");
+  await waitFor(() =>
+    assert.equal(previewSummary(0)?.textContent, "1 match, 1 applied"),
+  );
   await completed(on, 1);
   assert.equal(saved(on).overrides[0]?.pattern, "friendly");
   assert.deepEqual(on.errors, []);
@@ -1073,6 +1077,11 @@ it("shows blank and invalid pattern drafts without writing", async () => {
     ["read", "edit"],
     withOverrides([override("first"), override("second")]),
   );
+  await waitFor(() => {
+    assert.equal(rows().length, 2);
+    assert.equal(pattern(0)?.value, "first");
+    assert.equal(pattern(1)?.value, "second");
+  });
   fireEvent.input(pattern(0)!, { target: { value: "   " } });
   fireEvent.input(pattern(1)!, { target: { value: "[[" } });
   await waitFor(() => {
@@ -1165,7 +1174,7 @@ it("shows a failed catalog state", async () => {
   assert.deepEqual(on.errors, []);
 });
 
-it("caps a long match list at ten and expands without committing drafts", async () => {
+it("caps a long match list at ten and preserves existing blur commits", async () => {
   const on = await opened(
     <EmbeddedSettings />,
     ["read", "edit"],
@@ -1188,22 +1197,27 @@ it("caps a long match list at ten and expands without committing drafts", async 
   await expandPreview(on, 0);
   assert.equal(previewItems(0).length, 10);
   assert.equal(showAllButton(0).textContent, "Show all 11 models");
+  assert.equal(writes(on).length, 0);
 
   fireEvent.input(pattern(0)!, { target: { value: "^model" } });
   await waitFor(() => assert.equal(preview(0).dataset.matchState, "ready"));
-  await expandPreview(on, 0);
-  await on.user.click(pattern(0)!);
+  assert.equal(writes(on).length, 0);
+  fireEvent.blur(pattern(0)!, { relatedTarget: showAllButton(0) });
+  await completed(on, 1);
+  assert.equal(saved(on).overrides[0]?.pattern, "^model");
+  assert.equal(writes(on).length, 1);
+
   await on.user.click(showAllButton(0));
   assert.equal(previewItems(0).length, 11);
   assert.equal(showAllButton(0).textContent, "Show fewer");
   assert.equal(showAllButton(0).getAttribute("aria-expanded"), "true");
-  assert.equal(writes(on).length, 0);
+  assert.equal(writes(on).length, 1);
 
   await on.user.click(showAllButton(0));
   assert.equal(previewItems(0).length, 10);
   assert.equal(showAllButton(0).textContent, "Show all 11 models");
   assert.equal(showAllButton(0).getAttribute("aria-expanded"), "false");
-  assert.equal(writes(on).length, 0);
+  assert.equal(writes(on).length, 1);
   assert.deepEqual(on.errors, []);
 });
 
