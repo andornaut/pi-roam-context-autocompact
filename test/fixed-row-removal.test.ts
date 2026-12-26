@@ -1,0 +1,1281 @@
+import assert from "node:assert/strict";
+import { existsSync } from "node:fs";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { DatabaseSync, type SQLOutputValue } from "node:sqlite";
+import { it, type TestContext } from "node:test";
+import { fileURLToPath } from "node:url";
+
+import {
+  BACKGROUND_CONTEXT as context,
+  defineFacet,
+  editor,
+  method,
+  obj,
+  opt,
+  plugin,
+  type ThingId,
+  until,
+  viewer,
+} from "@earendil-works/pi-roam/v1";
+import { OneThing, thingServer } from "@earendil-works/pi-roam/v1/server";
+import {
+  type KindServer,
+  kindServer,
+  within,
+} from "@earendil-works/pi-roam/v1/testing";
+
+import {
+  CompactionSettingsKind,
+  CompactionThresholds,
+  CompactionThresholdsChange,
+  SETTINGS_NAME,
+  ThresholdKiB,
+} from "../contract.ts";
+import {
+  type BackupOptions,
+  createBackup,
+  type EvaluationOptions,
+  type HistoryMode,
+  migrateStore,
+  NEW_KIND,
+  NEW_PLUGIN,
+  NEW_VALUE,
+  OLD_KIND,
+  OLD_PLUGIN,
+  OLD_VALUE,
+  parseCommandLine,
+  postflightStore,
+  preflightStore,
+  restoreCopy,
+  type ThresholdPair,
+  verifyBackup,
+  verifyBackupPair,
+} from "../docs/evaluate-fixed-row-removal.ts";
+import { messages } from "../messages.ts";
+import server from "../server.ts";
+
+const ROOT = fileURLToPath(new URL("../", import.meta.url));
+const OLD_ID = "11111111-1111-4111-8111-111111111111";
+const NEW_ID = "22222222-2222-4222-8222-222222222222";
+const EXTRA_ID = "33333333-3333-4333-8333-333333333333";
+const ROOT_WORKSPACE = "root-fixture";
+const THINGS = "pi.things.store:pi.things.things";
+const PLACES = "pi.things.store:pi.things.places";
+const KIND_FORMS = "pi.things.store:pi.things.kind-forms";
+const ROLES = "pi.things.store:pi.things.roles";
+const PLUGIN_STATE = "pi.plugin-state.store:pi.plugin-state.source-records";
+const DEFAULT_PAIR: ThresholdPair = { backgroundKiB: 512, blockingKiB: 768 };
+const OTHER_PAIR: ThresholdPair = { backgroundKiB: 256, blockingKiB: 1024 };
+const CUSTOM_NAME = "Synthetic customized thresholds";
+
+const oldPlugin = plugin(OLD_PLUGIN);
+const OldSettingsKind = oldPlugin.thing("settings", {
+  version: 1,
+  state: { backgroundKiB: ThresholdKiB, blockingKiB: ThresholdKiB },
+  methods: {
+    configure: method(CompactionThresholdsChange, CompactionThresholds),
+  },
+  ticks: {
+    read: {
+      label: messages.message("tickRead"),
+      gives: ["backgroundKiB", "blockingKiB"],
+      atLeast: viewer,
+    },
+    edit: {
+      label: messages.message("tickEdit"),
+      for: "people",
+      gives: ["read", "configure"],
+      atLeast: editor,
+    },
+  },
+  input: obj({
+    backgroundKiB: opt(ThresholdKiB),
+    blockingKiB: opt(ThresholdKiB),
+  }),
+});
+const OldThresholds = oldPlugin.thingValue(OldSettingsKind, "thresholds", {
+  version: 1,
+  schema: CompactionThresholds,
+  empty: DEFAULT_PAIR,
+});
+
+// Deliberately no seed: this is the proposed old-kind maintenance registration.
+const oldMaintenanceServer = defineFacet((host) => {
+  thingServer(host, OldSettingsKind, {
+    values: [OldThresholds],
+    implement: ({ self, thing }) => {
+      const value = OldThresholds.at(self, thing);
+      const stored = value.value;
+      return {
+        backgroundKiB: () =>
+          self.derive([stored], ([now]) => now.backgroundKiB),
+        blockingKiB: () => self.derive([stored], ([now]) => now.blockingKiB),
+        configure: async (change, ctx) => {
+          let written = { ...DEFAULT_PAIR };
+          await value.update((now) => {
+            written = {
+              backgroundKiB: change.backgroundKiB ?? now.backgroundKiB,
+              blockingKiB: change.blockingKiB ?? now.blockingKiB,
+            };
+            return written;
+          }, ctx);
+          return written;
+        },
+      };
+    },
+    making: async ({ input, thing }, ctx) => {
+      await OldThresholds.start(
+        thing,
+        {
+          backgroundKiB: input.backgroundKiB ?? DEFAULT_PAIR.backgroundKiB,
+          blockingKiB: input.blockingKiB ?? DEFAULT_PAIR.blockingKiB,
+        },
+        ctx,
+      );
+    },
+  });
+});
+
+async function publicHarness(): Promise<
+  KindServer<typeof CompactionSettingsKind>
+> {
+  return kindServer(
+    { name: NEW_PLUGIN, root: ROOT, server },
+    CompactionSettingsKind,
+    context,
+    [{ name: OLD_PLUGIN, facet: oldMaintenanceServer }],
+  );
+}
+
+async function seededSurvivor(
+  k: KindServer<typeof CompactionSettingsKind>,
+): Promise<ThingId> {
+  return k.host.root(async (ctx) => {
+    const one = await ctx.get(OneThing, {
+      kind: CompactionSettingsKind.name,
+    });
+    return until(
+      one.thing,
+      (thing) => thing !== "",
+      within("the new seeded Settings thing", ctx),
+    );
+  }, context);
+}
+
+// Synthetic public-harness evidence only. This does not exercise fixed-row internal SQL or a deployed runtime.
+it("current plugin public harness does not reseed a removed old kind", async () => {
+  const k = await publicHarness();
+  try {
+    const survivor = await seededSurvivor(k);
+    const old = await k.things.make(
+      {
+        kind: OldSettingsKind.name,
+        workspace: k.pi,
+        name: "Synthetic old settings",
+        input: OTHER_PAIR,
+        by: { kind: "plugin", plugin: oldPlugin.name },
+      },
+      context,
+    );
+    assert.equal((await k.things.thing(old, context))?.kind, OLD_KIND);
+    await k.things.remove({ workspace: k.pi, thing: old }, context);
+    await k.world.reload(OLD_PLUGIN, context);
+    await k.reload();
+    const places = await k.things.placesIn(k.pi, context);
+    assert.equal(places.filter((row) => row.kind === OLD_KIND).length, 0);
+    assert.deepEqual(
+      places.filter((row) => row.kind === NEW_KIND).map((row) => row.thing),
+      [survivor],
+    );
+    assert.equal((await k.things.thing(survivor, context))?.kind, NEW_KIND);
+  } finally {
+    await k.close();
+  }
+});
+
+type Row = Record<string, SQLOutputValue>;
+type FixtureOptions = {
+  readonly newName?: string;
+  readonly oldName?: string;
+  readonly newPair?: ThresholdPair;
+  readonly oldPair?: ThresholdPair;
+  readonly newHistory?: HistoryMode;
+  readonly oldHistory?: HistoryMode;
+  readonly newFixed?: boolean;
+  readonly oldFixed?: boolean;
+};
+type Paths = {
+  readonly backup: string;
+  readonly folder: string;
+  readonly restored: string;
+  readonly store: string;
+};
+
+const SCHEMA = `
+  CREATE TABLE chord_store_schema (
+    singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+    version INTEGER NOT NULL
+  ) STRICT;
+  CREATE TABLE chord_meta (
+    singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+    last_seq INTEGER NOT NULL,
+    next_id INTEGER NOT NULL,
+    outbox INTEGER NOT NULL CHECK (outbox IN (0, 1)),
+    outbox_floor INTEGER NOT NULL
+  ) STRICT;
+  CREATE TABLE chord_outbox (
+    seq INTEGER PRIMARY KEY,
+    format INTEGER NOT NULL,
+    next_id INTEGER NOT NULL,
+    writes TEXT NOT NULL
+  ) STRICT;
+  CREATE TABLE chord_tables (
+    name TEXT PRIMARY KEY,
+    definition TEXT NOT NULL
+  ) STRICT, WITHOUT ROWID;
+  CREATE TABLE chord_documents (
+    id INTEGER PRIMARY KEY,
+    owner TEXT NOT NULL,
+    namespace TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    key TEXT NOT NULL,
+    history TEXT NOT NULL CHECK (history IN ('none', 'latest', 'rewindable')),
+    created_at INTEGER NOT NULL,
+    retired_at INTEGER,
+    meta TEXT,
+    revision INTEGER NOT NULL,
+    version INTEGER NOT NULL,
+    fingerprint TEXT NOT NULL,
+    host TEXT
+  ) STRICT;
+  CREATE UNIQUE INDEX chord_documents_live ON chord_documents (
+    owner, namespace, kind, key
+  ) WHERE retired_at IS NULL;
+  CREATE TABLE chord_revisions (
+    document_id INTEGER NOT NULL,
+    seq INTEGER NOT NULL,
+    kind TEXT NOT NULL CHECK (kind IN ('base', 'delta')),
+    version INTEGER NOT NULL,
+    content TEXT NOT NULL,
+    PRIMARY KEY (document_id, seq)
+  ) STRICT, WITHOUT ROWID;
+  CREATE TABLE "${THINGS}" (
+    thing TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    name TEXT NOT NULL,
+    view TEXT NOT NULL,
+    madeBy TEXT NOT NULL,
+    madeBy$v INTEGER NOT NULL,
+    madeByKey TEXT NOT NULL,
+    madeAt INTEGER NOT NULL,
+    fixed INTEGER NOT NULL CHECK (fixed IN (0, 1)),
+    touchedAt INTEGER NOT NULL,
+    attention TEXT NOT NULL,
+    summary TEXT NOT NULL,
+    summary$v INTEGER NOT NULL,
+    summaryVersion INTEGER NOT NULL,
+    archivedAt INTEGER NOT NULL DEFAULT 0,
+    keptBy TEXT NOT NULL DEFAULT '',
+    keptLayer TEXT NOT NULL DEFAULT '',
+    keptFile TEXT NOT NULL DEFAULT '',
+    runsState INTEGER NOT NULL DEFAULT 0,
+    runs TEXT,
+    runs$v INTEGER,
+    runsMark TEXT NOT NULL DEFAULT '',
+    "$v" INTEGER NOT NULL,
+    PRIMARY KEY (thing)
+  ) STRICT, WITHOUT ROWID;
+  CREATE TABLE "${PLACES}" (
+    thing TEXT NOT NULL,
+    workspace TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    archivedAt INTEGER NOT NULL DEFAULT 0,
+    "$v" INTEGER NOT NULL,
+    PRIMARY KEY (thing)
+  ) STRICT, WITHOUT ROWID;
+  CREATE TABLE "${KIND_FORMS}" (
+    kind TEXT NOT NULL,
+    version INTEGER NOT NULL,
+    fingerprint TEXT NOT NULL,
+    ticks TEXT NOT NULL,
+    ticks$v INTEGER NOT NULL,
+    "$v" INTEGER NOT NULL,
+    PRIMARY KEY (kind)
+  ) STRICT, WITHOUT ROWID;
+  CREATE TABLE "${ROLES}" (
+    partyKey TEXT PRIMARY KEY,
+    sourceKey TEXT,
+    byKey TEXT
+  ) STRICT, WITHOUT ROWID;
+  CREATE TABLE "${PLUGIN_STATE}" (
+    source TEXT PRIMARY KEY,
+    boundary TEXT
+  ) STRICT, WITHOUT ROWID;
+`;
+
+const quote = (name: string): string => `"${name.replaceAll('"', '""')}"`;
+const all = (
+  db: DatabaseSync,
+  sql: string,
+  ...params: SQLOutputValue[]
+): Row[] =>
+  (db.prepare(sql).all(...params) as Row[]).map((row) => ({ ...row }));
+const one = (
+  db: DatabaseSync,
+  sql: string,
+  ...params: SQLOutputValue[]
+): Row | undefined => {
+  const found = db.prepare(sql).get(...params) as Row | undefined;
+  return found === undefined ? undefined : { ...found };
+};
+
+function insertRow(
+  db: DatabaseSync,
+  table: string,
+  columns: readonly string[],
+  values: SQLOutputValue[],
+): void {
+  db.prepare(
+    `INSERT INTO ${quote(table)} (${columns.map(quote).join(", ")}) ` +
+      `VALUES (${columns.map(() => "?").join(", ")})`,
+  ).run(...values);
+}
+
+function insertThing(
+  db: DatabaseSync,
+  id: string,
+  kind: string,
+  name: string,
+  fixed: boolean,
+): void {
+  const owner = kind === OLD_KIND ? OLD_PLUGIN : NEW_PLUGIN;
+  insertRow(
+    db,
+    THINGS,
+    [
+      "thing",
+      "kind",
+      "name",
+      "view",
+      "madeBy",
+      "madeBy$v",
+      "madeByKey",
+      "madeAt",
+      "fixed",
+      "touchedAt",
+      "attention",
+      "summary",
+      "summary$v",
+      "summaryVersion",
+      "archivedAt",
+      "keptBy",
+      "keptLayer",
+      "keptFile",
+      "runsState",
+      "runs",
+      "runs$v",
+      "runsMark",
+      "$v",
+    ],
+    [
+      id,
+      kind,
+      name,
+      `${owner}.settings-view`,
+      JSON.stringify({ kind: "plugin", plugin: owner }),
+      1,
+      `plugin/${owner}`,
+      10,
+      fixed ? 1 : 0,
+      10,
+      "none",
+      "null",
+      1,
+      0,
+      0,
+      "",
+      "",
+      "",
+      0,
+      null,
+      null,
+      "",
+      9,
+    ],
+  );
+  insertRow(
+    db,
+    PLACES,
+    ["thing", "workspace", "kind", "archivedAt", "$v"],
+    [id, ROOT_WORKSPACE, kind, 0, 4],
+  );
+}
+
+function insertBase(
+  db: DatabaseSync,
+  documentId: number,
+  seq: number,
+  pair: ThresholdPair,
+): void {
+  insertRow(
+    db,
+    "chord_revisions",
+    ["document_id", "seq", "kind", "version", "content"],
+    [documentId, seq, "base", 1, JSON.stringify({ value: pair })],
+  );
+}
+
+function insertDocument(
+  db: DatabaseSync,
+  id: number,
+  valueName: string,
+  thing: string,
+  history: HistoryMode,
+  pair: ThresholdPair,
+  olderPair: ThresholdPair,
+  seq: number,
+): void {
+  const owner = valueName === OLD_VALUE ? OLD_PLUGIN : NEW_PLUGIN;
+  insertRow(
+    db,
+    "chord_documents",
+    [
+      "id",
+      "owner",
+      "namespace",
+      "kind",
+      "key",
+      "history",
+      "created_at",
+      "retired_at",
+      "meta",
+      "revision",
+      "version",
+      "fingerprint",
+      "host",
+    ],
+    [
+      id,
+      valueName,
+      "chord",
+      valueName,
+      thing,
+      history,
+      seq,
+      null,
+      JSON.stringify({ plugin: owner }),
+      2,
+      1,
+      "synthetic-threshold-fingerprint",
+      `${owner}.host`,
+    ],
+  );
+  insertBase(db, id, seq - 5, olderPair);
+  insertBase(db, id, seq, pair);
+}
+
+function insertForm(db: DatabaseSync, kind: string, owner: string): void {
+  insertRow(
+    db,
+    KIND_FORMS,
+    ["kind", "version", "fingerprint", "ticks", "ticks$v", "$v"],
+    [
+      kind,
+      1,
+      "synthetic-form-fingerprint",
+      JSON.stringify({ plugin: owner, ticks: [] }),
+      1,
+      6,
+    ],
+  );
+}
+
+function seed(store: string, options: FixtureOptions): void {
+  const db = new DatabaseSync(store);
+  try {
+    db.exec(SCHEMA);
+    insertRow(db, "chord_store_schema", ["singleton", "version"], [1, 4]);
+    insertRow(
+      db,
+      "chord_meta",
+      ["singleton", "last_seq", "next_id", "outbox", "outbox_floor"],
+      [1, 20, 50, 0, 0],
+    );
+    insertThing(
+      db,
+      OLD_ID,
+      OLD_KIND,
+      options.oldName ?? SETTINGS_NAME,
+      options.oldFixed ?? true,
+    );
+    insertThing(
+      db,
+      NEW_ID,
+      NEW_KIND,
+      options.newName ?? SETTINGS_NAME,
+      options.newFixed ?? true,
+    );
+    insertForm(db, OLD_KIND, OLD_PLUGIN);
+    insertForm(db, NEW_KIND, NEW_PLUGIN);
+    insertDocument(
+      db,
+      7,
+      OLD_VALUE,
+      OLD_ID,
+      options.oldHistory ?? "none",
+      options.oldPair ?? DEFAULT_PAIR,
+      OTHER_PAIR,
+      10,
+    );
+    insertDocument(
+      db,
+      8,
+      NEW_VALUE,
+      NEW_ID,
+      options.newHistory ?? "rewindable",
+      options.newPair ?? DEFAULT_PAIR,
+      OTHER_PAIR,
+      11,
+    );
+    insertRow(
+      db,
+      ROLES,
+      ["partyKey", "sourceKey", "byKey"],
+      ["person-fixture", "synthetic-source", "synthetic-by"],
+    );
+    for (const owner of [OLD_PLUGIN, NEW_PLUGIN]) {
+      insertRow(
+        db,
+        PLUGIN_STATE,
+        ["source", "boundary"],
+        [`synthetic:${owner}`, JSON.stringify({ plugin: owner })],
+      );
+    }
+  } finally {
+    db.close();
+  }
+}
+
+function byJson(left: Row, right: Row): number {
+  const a = JSON.stringify(left) ?? "";
+  const b = JSON.stringify(right) ?? "";
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
+function snapshot(path: string): unknown {
+  const db = new DatabaseSync(path, { readOnly: true });
+  try {
+    const schema = all(
+      db,
+      "SELECT type, name, tbl_name, sql FROM sqlite_master ORDER BY type, name",
+    );
+    const tables: Record<string, unknown> = {};
+    for (const entry of schema) {
+      if (
+        entry.type === "table" &&
+        typeof entry.name === "string" &&
+        !entry.name.startsWith("sqlite_")
+      ) {
+        tables[entry.name] = all(db, `SELECT * FROM ${quote(entry.name)}`).sort(
+          byJson,
+        );
+      }
+    }
+    return { schema, tables };
+  } finally {
+    db.close();
+  }
+}
+
+function query(path: string, sql: string, ...params: SQLOutputValue[]): Row[] {
+  const db = new DatabaseSync(path, { readOnly: true });
+  try {
+    return all(db, sql, ...params);
+  } finally {
+    db.close();
+  }
+}
+
+async function scratch(
+  t: TestContext,
+  options: FixtureOptions = {},
+  prepare?: (db: DatabaseSync) => void,
+): Promise<Paths> {
+  const folder = await mkdtemp(join(tmpdir(), "fixed-row-removal-test-"));
+  t.after(() => rm(folder, { recursive: true, force: true }));
+  const paths = {
+    backup: join(folder, "backup.sqlite"),
+    folder,
+    restored: join(folder, "restored.sqlite"),
+    store: join(folder, "disposable.sqlite"),
+  };
+  seed(paths.store, options);
+  if (prepare !== undefined) {
+    const db = new DatabaseSync(paths.store);
+    try {
+      prepare(db);
+    } finally {
+      db.close();
+    }
+  }
+  return paths;
+}
+
+function evaluationOptions(store: string): EvaluationOptions {
+  return {
+    disposableCopy: true,
+    newThing: NEW_ID,
+    oldThing: OLD_ID,
+    rootWorkspace: ROOT_WORKSPACE,
+    store,
+  };
+}
+
+function backupOptions(paths: Paths): BackupOptions {
+  return { ...evaluationOptions(paths.store), backup: paths.backup };
+}
+
+function assertPreflightRefusal(paths: Paths, expected: RegExp): void {
+  const before = snapshot(paths.store);
+  assert.throws(() => preflightStore(evaluationOptions(paths.store)), expected);
+  assert.deepEqual(snapshot(paths.store), before);
+}
+
+it("preflight accepts exactly two fixed rows without writing", async (t) => {
+  const paths = await scratch(t);
+  const before = snapshot(paths.store);
+  const report = preflightStore(evaluationOptions(paths.store));
+  assert.equal(report.status, "preflight-ok");
+  assert.equal(report.scope, "disposable-server-store-only");
+  assert.equal(report.referenceInventory, "explicit-allowlist");
+  assert.equal(report.migrationAllowed, true);
+  assert.deepEqual(report.differences, []);
+  assert.equal(report.old.fixed, true);
+  assert.equal(report.new.fixed, true);
+  assert.equal(report.old.revisionCount, 2);
+  assert.equal(report.new.revisionCount, 2);
+  assert.deepEqual(report.old.pair, DEFAULT_PAIR);
+  assert.deepEqual(report.new.pair, DEFAULT_PAIR);
+  assert.equal(report.inventory.documents, 2);
+  assert.equal(report.inventory.revisions, 4);
+  assert.equal(report.inventory.things, 2);
+  assert.deepEqual(snapshot(paths.store), before);
+});
+
+for (const label of ["old", "new"] as const) {
+  it(`refuses a non-fixed ${label} row`, async (t) => {
+    const id = label === "old" ? OLD_ID : NEW_ID;
+    const paths = await scratch(t, {}, (db) => {
+      db.prepare(`UPDATE ${quote(THINGS)} SET fixed = 0 WHERE thing = ?`).run(
+        id,
+      );
+    });
+    assertPreflightRefusal(paths, /kind or fixed value/);
+  });
+}
+
+const differenceCases = [
+  {
+    differences: ["pair"],
+    name: "pair",
+    prepare: (db: DatabaseSync) => {
+      db.prepare(
+        "UPDATE chord_revisions SET content = ? WHERE document_id = 7 AND seq = 10",
+      ).run(JSON.stringify({ value: OTHER_PAIR }));
+    },
+  },
+  {
+    differences: ["name"],
+    name: "name",
+    prepare: (db: DatabaseSync) => {
+      db.prepare(`UPDATE ${quote(THINGS)} SET name = ? WHERE thing = ?`).run(
+        "Synthetic old name",
+        OLD_ID,
+      );
+    },
+  },
+  {
+    differences: ["name", "pair"],
+    name: "name and pair",
+    prepare: (db: DatabaseSync) => {
+      db.prepare(`UPDATE ${quote(THINGS)} SET name = ? WHERE thing = ?`).run(
+        "Synthetic old name",
+        OLD_ID,
+      );
+      db.prepare(
+        "UPDATE chord_revisions SET content = ? WHERE document_id = 7 AND seq = 10",
+      ).run(JSON.stringify({ value: OTHER_PAIR }));
+    },
+  },
+] as const;
+
+for (const testCase of differenceCases) {
+  it(`reports differing ${testCase.name} and refuses migration without overwriting the survivor`, async (t) => {
+    const paths = await scratch(t, {}, testCase.prepare);
+    const report = preflightStore(evaluationOptions(paths.store));
+    assert.deepEqual(report.differences, testCase.differences);
+    assert.equal(report.migrationAllowed, false);
+    await createBackup(backupOptions(paths));
+    const before = snapshot(paths.store);
+    const backup = snapshot(paths.backup);
+    assert.throws(
+      () => migrateStore(backupOptions(paths)),
+      /current fields differ/,
+    );
+    assert.deepEqual(snapshot(paths.store), before);
+    assert.deepEqual(snapshot(paths.backup), backup);
+    assert.equal(
+      query(
+        paths.store,
+        `SELECT name FROM ${quote(THINGS)} WHERE thing = ?`,
+        NEW_ID,
+      )[0]?.name,
+      SETTINGS_NAME,
+    );
+    assert.deepEqual(
+      JSON.parse(
+        String(
+          query(
+            paths.store,
+            "SELECT content FROM chord_revisions WHERE document_id = 8 AND seq = 11",
+          )[0]?.content,
+        ),
+      ).value,
+      DEFAULT_PAIR,
+    );
+  });
+}
+
+it("refuses a missing old thing and an additional old identity", async (t) => {
+  const missing = await scratch(t, {}, (db) => {
+    db.prepare(`DELETE FROM ${quote(THINGS)} WHERE thing = ?`).run(OLD_ID);
+  });
+  assertPreflightRefusal(missing, /expected exactly one old thing/);
+  const additional = await scratch(t, {}, (db) => {
+    insertThing(db, EXTRA_ID, OLD_KIND, "Additional old", true);
+  });
+  assertPreflightRefusal(
+    additional,
+    /unexpected old plugin identity reference/,
+  );
+});
+
+it("refuses an additional new place and a wrong Root workspace", async (t) => {
+  const additional = await scratch(t, {}, (db) => {
+    insertRow(
+      db,
+      PLACES,
+      ["thing", "workspace", "kind", "archivedAt", "$v"],
+      [EXTRA_ID, ROOT_WORKSPACE, NEW_KIND, 0, 4],
+    );
+  });
+  assertPreflightRefusal(
+    additional,
+    /unexpected new plugin identity reference/,
+  );
+  const wrongRoot = await scratch(t, {}, (db) => {
+    db.prepare(
+      `UPDATE ${quote(PLACES)} SET workspace = 'other-fixture' WHERE thing = ?`,
+    ).run(OLD_ID);
+  });
+  assertPreflightRefusal(wrongRoot, /expected active Root place/);
+});
+
+it("refuses extra revisions and additional document identities", async (t) => {
+  const revisions = await scratch(t, {}, (db) => {
+    insertBase(db, 7, 12, DEFAULT_PAIR);
+  });
+  assertPreflightRefusal(
+    revisions,
+    /expected exactly two old revisions, found 3/,
+  );
+  const document = await scratch(t, {}, (db) => {
+    insertDocument(
+      db,
+      9,
+      OLD_VALUE,
+      EXTRA_ID,
+      "rewindable",
+      DEFAULT_PAIR,
+      OTHER_PAIR,
+      12,
+    );
+    db.prepare("UPDATE chord_documents SET retired_at = 15 WHERE id = 9").run();
+  });
+  assertPreflightRefusal(document, /unexpected old plugin identity reference/);
+});
+
+it("refuses unknown core columns and unsupported schema or history", async (t) => {
+  const column = await scratch(t, {}, (db) => {
+    db.exec("ALTER TABLE chord_meta ADD COLUMN unexpected TEXT");
+  });
+  assertPreflightRefusal(column, /chord_meta: schema mismatch/);
+  const schema = await scratch(t, {}, (db) => {
+    db.prepare("UPDATE chord_store_schema SET version = 5").run();
+  });
+  assertPreflightRefusal(schema, /unsupported chord schema version/);
+  const history = await scratch(t, {}, (db) => {
+    db.exec(
+      "PRAGMA ignore_check_constraints = ON; " +
+        "UPDATE chord_documents SET history = 'unknown' WHERE id = 7",
+    );
+  });
+  assertPreflightRefusal(history, /unsupported history: unknown/);
+});
+
+const referenceCases = [
+  {
+    expected: /unexpected old thing ID reference/,
+    name: "role thing reference",
+    prepare: (db: DatabaseSync) => {
+      db.prepare(`UPDATE ${quote(ROLES)} SET partyKey = ?`).run(OLD_ID);
+    },
+  },
+  {
+    expected: /unexpected new plugin identity reference/,
+    name: "cross-identity kind ticks",
+    prepare: (db: DatabaseSync) => {
+      db.prepare(
+        `UPDATE ${quote(KIND_FORMS)} SET ticks = ? WHERE kind = ?`,
+      ).run(JSON.stringify({ plugin: NEW_PLUGIN }), OLD_KIND);
+    },
+  },
+  {
+    expected: /unexpected old plugin identity reference/,
+    name: "chord definition reference",
+    prepare: (db: DatabaseSync) => {
+      insertRow(
+        db,
+        "chord_tables",
+        ["name", "definition"],
+        ["synthetic-table", OLD_PLUGIN],
+      );
+    },
+  },
+  {
+    expected: /unexpected new plugin identity reference/,
+    name: "cross-identity document metadata",
+    prepare: (db: DatabaseSync) => {
+      db.prepare("UPDATE chord_documents SET meta = ? WHERE id = 7").run(
+        JSON.stringify({ plugin: NEW_PLUGIN }),
+      );
+    },
+  },
+  {
+    expected: /unexpected old plugin identity reference/,
+    name: "revision content reference",
+    prepare: (db: DatabaseSync) => {
+      db.prepare(
+        "UPDATE chord_revisions SET content = ? WHERE document_id = 7 AND seq = 10",
+      ).run(JSON.stringify({ value: DEFAULT_PAIR, previous: OLD_PLUGIN }));
+    },
+  },
+  {
+    expected: /unexpected old thing ID reference/,
+    name: "plugin-state thing reference",
+    prepare: (db: DatabaseSync) => {
+      db.prepare(
+        `UPDATE ${quote(PLUGIN_STATE)} SET boundary = ? WHERE source = ?`,
+      ).run(JSON.stringify({ thing: OLD_ID }), `synthetic:${OLD_PLUGIN}`);
+    },
+  },
+  {
+    expected: /mixed old and new plugin-state reference/,
+    name: "mixed plugin-state identities",
+    prepare: (db: DatabaseSync) => {
+      db.prepare(
+        `UPDATE ${quote(PLUGIN_STATE)} SET boundary = ? WHERE source = ?`,
+      ).run(
+        JSON.stringify({ newPlugin: NEW_PLUGIN, oldPlugin: OLD_PLUGIN }),
+        `synthetic:${OLD_PLUGIN}`,
+      );
+    },
+  },
+] as const;
+
+for (const testCase of referenceCases) {
+  it(`refuses ${testCase.name}`, async (t) => {
+    const paths = await scratch(t, {}, testCase.prepare);
+    assertPreflightRefusal(paths, testCase.expected);
+  });
+}
+
+it("refuses an unexpected revision envelope even without an identity reference", async (t) => {
+  const paths = await scratch(t, {}, (db) => {
+    db.prepare(
+      "UPDATE chord_revisions SET content = ? WHERE document_id = 7 AND seq = 10",
+    ).run(JSON.stringify({ value: DEFAULT_PAIR, previous: "synthetic" }));
+  });
+  assertPreflightRefusal(paths, /unexpected envelope fields/);
+});
+
+for (const label of ["old", "new"] as const) {
+  for (const key of ["plugin", "thing"] as const) {
+    it(`refuses pending ${label} writes keyed by ${key}`, async (t) => {
+      const identity =
+        key === "plugin"
+          ? label === "old"
+            ? OLD_PLUGIN
+            : NEW_PLUGIN
+          : label === "old"
+            ? OLD_ID
+            : NEW_ID;
+      const paths = await scratch(t, {}, (db) => {
+        insertRow(
+          db,
+          "chord_outbox",
+          ["seq", "format", "next_id", "writes"],
+          [21, 1, 50, JSON.stringify({ owner: identity })],
+        );
+      });
+      assertPreflightRefusal(paths, /pending .* write at seq 21/);
+    });
+  }
+}
+
+it("creates and verifies a distinct server-store-only backup", async (t) => {
+  const paths = await scratch(t);
+  const before = snapshot(paths.store);
+  const created = await createBackup(backupOptions(paths));
+  assert.equal(created.status, "preflight-ok");
+  assert.equal(existsSync(paths.backup), true);
+  assert.deepEqual(snapshot(paths.backup), before);
+  assert.deepEqual(snapshot(paths.store), before);
+  assert.equal(verifyBackup(backupOptions(paths)).migrationAllowed, true);
+  assert.equal(verifyBackupPair(backupOptions(paths)).migrationAllowed, true);
+  await assert.rejects(
+    createBackup(backupOptions(paths)),
+    /backup already exists/,
+  );
+  assert.throws(
+    () => verifyBackupPair({ ...backupOptions(paths), backup: paths.store }),
+    /paths must be distinct/,
+  );
+  assert.deepEqual(snapshot(paths.store), before);
+});
+
+it("refuses a stale backup and leaves both snapshots unchanged", async (t) => {
+  const paths = await scratch(t);
+  await createBackup(backupOptions(paths));
+  const db = new DatabaseSync(paths.store);
+  try {
+    db.prepare(
+      `UPDATE ${quote(THINGS)} SET name = 'Changed after backup' WHERE thing = ?`,
+    ).run(NEW_ID);
+  } finally {
+    db.close();
+  }
+  const before = snapshot(paths.store);
+  const backup = snapshot(paths.backup);
+  assert.throws(
+    () => verifyBackupPair(backupOptions(paths)),
+    /does not exactly match/,
+  );
+  assert.throws(
+    () => migrateStore(backupOptions(paths)),
+    /does not exactly match/,
+  );
+  assert.deepEqual(snapshot(paths.store), before);
+  assert.deepEqual(snapshot(paths.backup), backup);
+});
+
+it("verify-backup rejects foreign key violations", async (t) => {
+  const paths = await scratch(t);
+  await createBackup(backupOptions(paths));
+  const db = new DatabaseSync(paths.backup);
+  try {
+    db.exec(`
+      PRAGMA foreign_keys = OFF;
+      CREATE TABLE fixture_parent (id INTEGER PRIMARY KEY);
+      CREATE TABLE fixture_child (
+        parent INTEGER REFERENCES fixture_parent(id)
+      );
+      INSERT INTO fixture_child (parent) VALUES (99);
+    `);
+  } finally {
+    db.close();
+  }
+  assert.throws(
+    () => verifyBackup(backupOptions(paths)),
+    /foreign key check failed/,
+  );
+});
+
+for (const history of ["none", "latest", "rewindable"] as const) {
+  it(`migrates and postflights ${history} history while preserving the survivor and backup`, async (t) => {
+    const paths = await scratch(t, {
+      newName: CUSTOM_NAME,
+      oldName: CUSTOM_NAME,
+      oldHistory: history,
+    });
+    await createBackup(backupOptions(paths));
+    const before = snapshot(paths.backup);
+    const result = migrateStore(backupOptions(paths));
+    const sequence = history === "none" ? null : 21;
+    assert.equal(result.status, "evaluated-copy");
+    assert.equal(result.history, history);
+    assert.equal(result.retirementSeq, sequence);
+    assert.equal(
+      result.oldDocument,
+      history === "none" ? "deleted" : "retired",
+    );
+    assert.equal(
+      query(
+        paths.store,
+        `SELECT * FROM ${quote(THINGS)} WHERE thing = ?`,
+        OLD_ID,
+      ).length,
+      0,
+    );
+    assert.equal(
+      query(
+        paths.store,
+        `SELECT * FROM ${quote(PLACES)} WHERE thing = ?`,
+        OLD_ID,
+      ).length,
+      0,
+    );
+    assert.equal(
+      query(
+        paths.store,
+        `SELECT * FROM ${quote(KIND_FORMS)} WHERE kind = ?`,
+        OLD_KIND,
+      ).length,
+      0,
+    );
+    const beforeDb = new DatabaseSync(paths.backup, { readOnly: true });
+    const afterDb = new DatabaseSync(paths.store, { readOnly: true });
+    try {
+      for (const table of [THINGS, PLACES]) {
+        assert.deepEqual(
+          one(afterDb, `SELECT * FROM ${quote(table)} WHERE thing = ?`, NEW_ID),
+          one(
+            beforeDb,
+            `SELECT * FROM ${quote(table)} WHERE thing = ?`,
+            NEW_ID,
+          ),
+        );
+      }
+      assert.deepEqual(
+        one(
+          afterDb,
+          `SELECT * FROM ${quote(KIND_FORMS)} WHERE kind = ?`,
+          NEW_KIND,
+        ),
+        one(
+          beforeDb,
+          `SELECT * FROM ${quote(KIND_FORMS)} WHERE kind = ?`,
+          NEW_KIND,
+        ),
+      );
+      assert.deepEqual(
+        one(afterDb, "SELECT * FROM chord_documents WHERE id = 8"),
+        one(beforeDb, "SELECT * FROM chord_documents WHERE id = 8"),
+      );
+      assert.deepEqual(
+        all(
+          afterDb,
+          "SELECT * FROM chord_revisions WHERE document_id = 8 ORDER BY seq",
+        ),
+        all(
+          beforeDb,
+          "SELECT * FROM chord_revisions WHERE document_id = 8 ORDER BY seq",
+        ),
+      );
+      assert.deepEqual(
+        all(afterDb, `SELECT * FROM ${quote(ROLES)}`),
+        all(beforeDb, `SELECT * FROM ${quote(ROLES)}`),
+      );
+      assert.deepEqual(
+        all(afterDb, `SELECT * FROM ${quote(PLUGIN_STATE)}`),
+        all(beforeDb, `SELECT * FROM ${quote(PLUGIN_STATE)}`),
+      );
+    } finally {
+      afterDb.close();
+      beforeDb.close();
+    }
+    const oldDocument = query(
+      paths.store,
+      "SELECT retired_at FROM chord_documents WHERE id = 7",
+    )[0];
+    const oldRevisions = query(
+      paths.store,
+      "SELECT seq FROM chord_revisions WHERE document_id = 7 ORDER BY seq",
+    );
+    if (history === "none") {
+      assert.equal(oldDocument, undefined);
+      assert.equal(oldRevisions.length, 0);
+    } else {
+      assert.equal(oldDocument?.retired_at, sequence);
+      assert.equal(oldRevisions.length, history === "rewindable" ? 2 : 0);
+    }
+    assert.equal(
+      query(paths.store, "SELECT last_seq FROM chord_meta")[0]?.last_seq,
+      history === "none" ? 20 : 21,
+    );
+    assert.deepEqual(snapshot(paths.backup), before);
+    const migrated = snapshot(paths.store);
+    const postflight = postflightStore(backupOptions(paths));
+    assert.equal(postflight.status, "postflight-ok");
+    assert.equal(postflight.relevantOutboxRows, 0);
+    assert.deepEqual(snapshot(paths.store), migrated);
+    assert.throws(() => migrateStore(backupOptions(paths)));
+    assert.deepEqual(snapshot(paths.store), migrated);
+    assert.deepEqual(snapshot(paths.backup), before);
+  });
+}
+
+it("preserves unrelated outbox rows but postflight refuses a new relevant row", async (t) => {
+  const paths = await scratch(t, {}, (db) => {
+    insertRow(
+      db,
+      "chord_outbox",
+      ["seq", "format", "next_id", "writes"],
+      [19, 1, 50, JSON.stringify({ owner: "synthetic.unrelated" })],
+    );
+  });
+  await createBackup(backupOptions(paths));
+  migrateStore(backupOptions(paths));
+  assert.equal(postflightStore(backupOptions(paths)).relevantOutboxRows, 0);
+  const db = new DatabaseSync(paths.store);
+  try {
+    insertRow(
+      db,
+      "chord_outbox",
+      ["seq", "format", "next_id", "writes"],
+      [22, 1, 50, JSON.stringify({ thing: NEW_ID })],
+    );
+  } finally {
+    db.close();
+  }
+  const before = snapshot(paths.store);
+  assert.throws(
+    () => postflightStore(backupOptions(paths)),
+    /pending new thing ID write/,
+  );
+  assert.deepEqual(snapshot(paths.store), before);
+});
+
+it("rolls back the full snapshot after a forced late transaction failure", async (t) => {
+  const paths = await scratch(t, { oldHistory: "rewindable" }, (db) => {
+    db.exec(`
+      CREATE TRIGGER fail_late_meta_update
+      BEFORE UPDATE ON chord_meta
+      BEGIN
+        SELECT RAISE(ABORT, 'forced late transaction failure');
+      END;
+    `);
+  });
+  await createBackup(backupOptions(paths));
+  const before = snapshot(paths.store);
+  const backup = snapshot(paths.backup);
+  assert.throws(
+    () => migrateStore(backupOptions(paths)),
+    /forced late transaction failure/,
+  );
+  assert.deepEqual(snapshot(paths.store), before);
+  assert.deepEqual(snapshot(paths.backup), backup);
+});
+
+it("proves backup restoration on a separate disposable copy without replacing the store", async (t) => {
+  const paths = await scratch(t);
+  await createBackup(backupOptions(paths));
+  const original = snapshot(paths.backup);
+  migrateStore(backupOptions(paths));
+  const migrated = snapshot(paths.store);
+  assert.notDeepEqual(migrated, original);
+  const result = await restoreCopy({
+    ...backupOptions(paths),
+    restored: paths.restored,
+  });
+  assert.equal(result.status, "restore-copy-verified");
+  assert.deepEqual(snapshot(paths.restored), original);
+  assert.deepEqual(snapshot(paths.store), migrated);
+  assert.deepEqual(snapshot(paths.backup), original);
+  assert.equal(
+    preflightStore(evaluationOptions(paths.restored)).migrationAllowed,
+    true,
+  );
+  assert.throws(
+    () => postflightStore({ ...backupOptions(paths), store: paths.restored }),
+    /postflight state differs/,
+  );
+  await assert.rejects(
+    restoreCopy({ ...backupOptions(paths), restored: paths.restored }),
+    /restored copy already exists/,
+  );
+});
+
+it("postflight refuses survivor tampering without repairing it", async (t) => {
+  const paths = await scratch(t);
+  await createBackup(backupOptions(paths));
+  migrateStore(backupOptions(paths));
+  const db = new DatabaseSync(paths.store);
+  try {
+    db.prepare(
+      `UPDATE ${quote(THINGS)} SET name = 'Tampered survivor' WHERE thing = ?`,
+    ).run(NEW_ID);
+  } finally {
+    db.close();
+  }
+  const before = snapshot(paths.store);
+  assert.throws(
+    () => postflightStore(backupOptions(paths)),
+    /postflight state differs/,
+  );
+  assert.deepEqual(snapshot(paths.store), before);
+});
+
+it("CLI requires explicit paths, identities, and disposable-copy attestation on every command", () => {
+  const common = [
+    "--store",
+    "disposable.sqlite",
+    "--old-thing",
+    OLD_ID,
+    "--new-thing",
+    NEW_ID,
+    "--root-workspace",
+    ROOT_WORKSPACE,
+    "--disposable-copy",
+  ];
+  for (const command of [
+    "preflight",
+    "backup",
+    "verify-backup",
+    "verify-backup-pair",
+    "migrate",
+    "postflight",
+    "restore",
+  ]) {
+    const args = [command, ...common];
+    if (command !== "preflight") {
+      args.push("--backup", "backup.sqlite");
+    }
+    if (command === "restore") {
+      args.push("--restored", "restored.sqlite");
+    }
+    assert.equal(parseCommandLine(args).command, command);
+  }
+  assert.throws(
+    () => parseCommandLine(["preflight", ...common.slice(2)]),
+    /usage:/,
+  );
+  assert.throws(
+    () =>
+      parseCommandLine([
+        "preflight",
+        ...common.filter((value) => value !== "--disposable-copy"),
+      ]),
+    /usage:/,
+  );
+  assert.throws(
+    () =>
+      preflightStore({
+        ...evaluationOptions("missing.sqlite"),
+        disposableCopy: false,
+      }),
+    /disposable-copy attestation/,
+  );
+});
