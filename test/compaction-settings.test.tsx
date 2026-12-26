@@ -12,7 +12,7 @@ import {
   standIn,
   standInValue,
 } from "@earendil-works/pi-roam/v1/testing/page";
-import { useThing } from "@earendil-works/pi-roam/v1/web";
+import { ThingPart, useThing } from "@earendil-works/pi-roam/v1/web";
 import { ThingPages } from "@earendil-works/pi-roam/v1/web/kit";
 import { PreferenceSections } from "@earendil-works/pi-roam/v1/web/preferences";
 import { fireEvent, waitFor, within } from "@testing-library/dom";
@@ -72,7 +72,7 @@ function withOverrides(
 
 /** Open the form with one live stand-in value and derived background, blocking and overrides members. */
 async function opened(
-  node: ReactNode = <Settings />,
+  node: ReactNode = <EmbeddedSettings />,
   ticks: readonly string[] = ["read", "edit"],
   initial: CompactionSettings = DEFAULT_COMPACTION_SETTINGS,
   overrideConfigure?: ConfigureOverride,
@@ -115,6 +115,7 @@ async function opened(
           };
         }),
       ],
+      facets: [{ name: piRoamContextAutocompactPlugin.name, facet: web }],
     },
     context,
   );
@@ -122,7 +123,7 @@ async function opened(
   return page;
 }
 
-/** The Settings part, held as its host holds it. */
+/** The direct Settings part for kept-file props that public ThingPart derives from its row. */
 function Settings({
   kept = null,
   readOnly = false,
@@ -141,6 +142,22 @@ function Settings({
       workspace={pi}
     />
   ) : null;
+}
+
+/** The registered Settings part through the public embedding API. */
+function EmbeddedSettings({
+  readOnly = false,
+}: {
+  readonly readOnly?: boolean;
+}) {
+  return (
+    <ThingPart
+      part="Settings"
+      readOnly={readOnly}
+      thing={settings}
+      workspace={pi}
+    />
+  );
 }
 
 const field = (name: "backgroundKiB" | "blockingKiB") =>
@@ -240,7 +257,7 @@ it("shows defaults and writes one complete candidate on each text blur", async (
 
 it("groups default and override field sets with the confirmed headings, icons and separators", async () => {
   const on = await opened(
-    <Settings />,
+    <EmbeddedSettings />,
     ["read", "edit"],
     withOverrides([override("first"), override("second", false)]),
   );
@@ -320,7 +337,15 @@ it("groups default and override field sets with the confirmed headings, icons an
       Node.DOCUMENT_POSITION_FOLLOWING,
     );
     const help = within(row).getByText(
-      "Disabled overrides stay in the list but do not match models.",
+      "Disabled entries stay in the list but are not applied.",
+    );
+    assert.ok(help.id);
+    assert.equal(
+      overrideSwitch(index)
+        .getAttribute("aria-describedby")
+        ?.split(" ")
+        .includes(help.id),
+      true,
     );
     assert.equal(enableRow.contains(help), false);
     assert.equal(
@@ -343,7 +368,7 @@ it("groups default and override field sets with the confirmed headings, icons an
   assert.equal(separators[0]?.nextElementSibling, rows()[0]);
   assert.equal(separators[1]?.nextElementSibling, rows()[1]);
 
-  const add = on.screen.getByRole("group", { name: "Add model override" });
+  const add = on.screen.getByRole("group", { name: "Add model overrides" });
   assert.equal(add.tagName, "FIELDSET");
   assert.equal(add.querySelector("[data-add-override-title]")?.tagName, "H3");
   assert.equal(
@@ -417,7 +442,7 @@ it("validates Add drafts, trims and appends only after a successful complete wri
 
 it("keeps invalid text drafts for retry and writes the corrected complete value", async () => {
   const on = await opened(
-    <Settings />,
+    <EmbeddedSettings />,
     ["read", "edit"],
     withOverrides([override("opus")]),
   );
@@ -454,7 +479,7 @@ it("keeps invalid text drafts for retry and writes the corrected complete value"
 
 it("commits switches immediately and includes unblurred edits in Add and Remove writes", async () => {
   const on = await opened(
-    <Settings />,
+    <EmbeddedSettings />,
     ["read", "edit"],
     withOverrides([override("opus")]),
   );
@@ -505,7 +530,7 @@ it("commits switches immediately and includes unblurred edits in Add and Remove 
 it("keeps a failed text draft for retry", async () => {
   let fail = true;
   const on = await opened(
-    <Settings />,
+    <EmbeddedSettings />,
     ["read", "edit"],
     DEFAULT_COMPACTION_SETTINGS,
     async (next, value) => {
@@ -535,11 +560,43 @@ it("keeps a failed text draft for retry", async () => {
   assert.deepEqual(on.errors, []);
 });
 
+it("keeps a failed switch draft in the complete candidate for retry", async () => {
+  let fail = true;
+  const on = await opened(
+    <EmbeddedSettings />,
+    ["read", "edit"],
+    withOverrides([override("opus")]),
+    async (next, value) => {
+      if (fail) {
+        fail = false;
+        throw new Error("refused");
+      }
+      value.set(next);
+      return next;
+    },
+  );
+  await waitFor(() => assert.equal(rows().length, 1));
+  assert.equal(overrideSwitch(0).getAttribute("aria-checked"), "true");
+  await on.user.click(overrideSwitch(0));
+  await on.screen.findByText("refused");
+  await waitFor(() => assert.equal(switchDisabled(overrideSwitch(0)), false));
+  assert.equal(overrideSwitch(0).getAttribute("aria-checked"), "false");
+  assert.equal(stored!.value.overrides[0]?.enabled, true);
+  assert.equal(writes(on).length, 1);
+
+  await on.user.click(field("backgroundKiB")!);
+  await on.user.tab();
+  await completed(on, 2);
+  assert.equal(saved(on).overrides[0]?.enabled, false);
+  assert.equal(stored!.value.overrides[0]?.enabled, false);
+  assert.deepEqual(on.errors, []);
+});
+
 it("locks every control during pending writes and does not optimistically Remove", async () => {
   const gate = Promise.withResolvers<null>();
   let first = true;
   const on = await opened(
-    <Settings />,
+    <EmbeddedSettings />,
     ["read", "edit"],
     withOverrides([override("opus")]),
     async (next, value) => {
@@ -573,7 +630,7 @@ it("does not optimistically Add or reset its draft on failure, then retries", as
   const gate = Promise.withResolvers<null>();
   let first = true;
   const on = await opened(
-    <Settings />,
+    <EmbeddedSettings />,
     ["read", "edit"],
     DEFAULT_COMPACTION_SETTINGS,
     async (next, value) => {
@@ -632,7 +689,7 @@ it("follows outside updates when clean and isolates a dirty complete draft", asy
 
 it("enforces the 100-entry limit in logic as well as the Add button state", async () => {
   const on = await opened(
-    <Settings />,
+    <EmbeddedSettings />,
     ["read", "edit"],
     withOverrides(
       Array.from({ length: 100 }, (_, index) => override(`^model-${index}$`)),
@@ -650,7 +707,7 @@ it("enforces the 100-entry limit in logic as well as the Add button state", asyn
 });
 
 it("is inert and writes nothing when Edit is not granted", async () => {
-  const on = await opened(<Settings />, ["read"]);
+  const on = await opened(<EmbeddedSettings />, ["read"]);
   await on.screen.findByText(
     "Read-only here. Edit at the Pi-root Settings thing.",
   );
@@ -664,7 +721,7 @@ it("is inert and writes nothing when Edit is not granted", async () => {
 });
 
 it("is inert for a read-only embedding", async () => {
-  const on = await opened(<Settings readOnly />);
+  const on = await opened(<EmbeddedSettings readOnly />);
   await on.screen.findByText(
     "Read-only here. Edit at the Pi-root Settings thing.",
   );
