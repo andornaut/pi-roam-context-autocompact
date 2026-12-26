@@ -61,7 +61,9 @@ const ROOT = fileURLToPath(new URL("../", import.meta.url));
 const OLD_ID = "11111111-1111-4111-8111-111111111111";
 const NEW_ID = "22222222-2222-4222-8222-222222222222";
 const EXTRA_ID = "33333333-3333-4333-8333-333333333333";
-const ROOT_WORKSPACE = "root-fixture";
+const ROOT_WORKSPACE = "44444444-4444-4444-8444-444444444444";
+const OLD_SOURCE = "git:synthetic/old-pi-roam-context-autocompact";
+const NEW_SOURCE = "git:synthetic/new-context-autocompact";
 const THINGS = "pi.things.store:pi.things.things";
 const PLACES = "pi.things.store:pi.things.places";
 const KIND_FORMS = "pi.things.store:pi.things.kind-forms";
@@ -206,6 +208,7 @@ type FixtureOptions = {
   readonly oldHistory?: HistoryMode;
   readonly newFixed?: boolean;
   readonly oldFixed?: boolean;
+  readonly failLateMetaUpdate?: boolean;
 };
 type Paths = {
   readonly backup: string;
@@ -559,7 +562,15 @@ function insertForm(db: DatabaseSync, kind: string): void {
 function seed(store: string, options: FixtureOptions): void {
   const db = new DatabaseSync(store);
   try {
-    db.exec(SCHEMA);
+    const schema = options.failLateMetaUpdate
+      ? SCHEMA.replace(
+          "    outbox_floor INTEGER NOT NULL\n  ) STRICT;",
+          "    outbox_floor INTEGER NOT NULL,\n" +
+            "    CONSTRAINT forced_late_transaction_failure CHECK (last_seq < 21)\n" +
+            "  ) STRICT;",
+        )
+      : SCHEMA;
+    db.exec(schema);
     insertRow(db, "chord_store_schema", ["singleton", "version"], [1, 4]);
     insertRow(
       db,
@@ -641,7 +652,10 @@ function seed(store: string, options: FixtureOptions): void {
         1,
       ],
     );
-    for (const owner of [OLD_PLUGIN, NEW_PLUGIN]) {
+    for (const [owner, source] of [
+      [OLD_PLUGIN, OLD_SOURCE],
+      [NEW_PLUGIN, NEW_SOURCE],
+    ] as const) {
       insertRow(
         db,
         PLUGIN_STATE,
@@ -656,9 +670,9 @@ function seed(store: string, options: FixtureOptions): void {
           "$v",
         ],
         [
-          `synthetic:${owner}`,
+          source,
           "app",
-          `synthetic:${owner}`,
+          source,
           1,
           "none",
           JSON.stringify([{ plugin: owner, version: "0.1.0" }]),
@@ -710,6 +724,16 @@ function query(path: string, sql: string, ...params: SQLOutputValue[]): Row[] {
   } finally {
     db.close();
   }
+}
+
+function recordStatements(db: DatabaseSync): string[] {
+  const statements: string[] = [];
+  const prepare = db.prepare.bind(db);
+  db.prepare = ((sql: string) => {
+    statements.push(sql);
+    return prepare(sql);
+  }) as DatabaseSync["prepare"];
+  return statements;
 }
 
 async function scratch(
@@ -1052,7 +1076,7 @@ const referenceCases = [
     prepare: (db: DatabaseSync) => {
       db.prepare(
         `UPDATE ${quote(PLUGIN_STATE)} SET boundary = ? WHERE source = ?`,
-      ).run(JSON.stringify({ thing: OLD_ID }), `synthetic:${OLD_PLUGIN}`);
+      ).run(JSON.stringify({ thing: OLD_ID }), OLD_SOURCE);
     },
   },
   {
@@ -1062,8 +1086,11 @@ const referenceCases = [
       db.prepare(
         `UPDATE ${quote(PLUGIN_STATE)} SET boundary = ? WHERE source = ?`,
       ).run(
-        JSON.stringify({ newPlugin: NEW_PLUGIN, oldPlugin: OLD_PLUGIN }),
-        `synthetic:${OLD_PLUGIN}`,
+        JSON.stringify([
+          { plugin: OLD_PLUGIN, version: "0.1.0" },
+          { plugin: NEW_PLUGIN, version: "0.1.0" },
+        ]),
+        OLD_SOURCE,
       );
     },
   },
@@ -1075,6 +1102,32 @@ for (const testCase of referenceCases) {
     assertPreflightRefusal(paths, testCase.expected);
   });
 }
+
+it("accepts repository source text when the boundary names only the new plugin", async (t) => {
+  const paths = await scratch(t, {}, (db) => {
+    db.prepare(`DELETE FROM ${quote(PLUGIN_STATE)} WHERE source = ?`).run(
+      NEW_SOURCE,
+    );
+    db.prepare(
+      `UPDATE ${quote(PLUGIN_STATE)} SET boundary = ? WHERE source = ?`,
+    ).run(
+      JSON.stringify([{ plugin: NEW_PLUGIN, version: "0.1.0" }]),
+      OLD_SOURCE,
+    );
+  });
+  const row = query(
+    paths.store,
+    `SELECT source, boundary FROM ${quote(PLUGIN_STATE)}`,
+  )[0]!;
+  assert.equal(String(row.source).includes(OLD_PLUGIN), true);
+  assert.deepEqual(JSON.parse(String(row.boundary)), [
+    { plugin: NEW_PLUGIN, version: "0.1.0" },
+  ]);
+  assert.equal(
+    preflightStore(evaluationOptions(paths.store)).migrationAllowed,
+    true,
+  );
+});
 
 it("refuses an unexpected revision envelope even without an identity reference", async (t) => {
   const paths = await scratch(t, {}, (db) => {
@@ -1332,22 +1385,39 @@ it("preserves unrelated outbox rows but postflight refuses a new relevant row", 
   assert.deepEqual(syntheticSnapshot(paths.store), before);
 });
 
+for (const table of [
+  "chord_documents",
+  "chord_revisions",
+  "chord_meta",
+  THINGS,
+  PLACES,
+  KIND_FORMS,
+] as const) {
+  it(`refuses a trigger on mutated table ${table}`, async (t) => {
+    const paths = await scratch(t, {}, (db) => {
+      db.exec(`
+        CREATE TRIGGER synthetic_mutation_trigger
+        BEFORE UPDATE ON ${quote(table)}
+        BEGIN
+          SELECT RAISE(ABORT, 'synthetic trigger refusal');
+        END;
+      `);
+    });
+    assertPreflightRefusal(paths, /unsupported trigger on mutated table/);
+  });
+}
+
 it("rolls back after a forced late transaction failure", async (t) => {
-  const paths = await scratch(t, { oldHistory: "rewindable" }, (db) => {
-    db.exec(`
-      CREATE TRIGGER fail_late_meta_update
-      BEFORE UPDATE ON chord_meta
-      BEGIN
-        SELECT RAISE(ABORT, 'forced late transaction failure');
-      END;
-    `);
+  const paths = await scratch(t, {
+    oldHistory: "rewindable",
+    failLateMetaUpdate: true,
   });
   await createBackup(backupOptions(paths));
   const before = syntheticSnapshot(paths.store);
   const backup = syntheticSnapshot(paths.backup);
   assert.throws(
     () => migrateStore(backupOptions(paths)),
-    /forced late transaction failure/,
+    /CHECK constraint failed/,
   );
   assert.deepEqual(syntheticSnapshot(paths.store), before);
   assert.deepEqual(syntheticSnapshot(paths.backup), backup);
@@ -1402,6 +1472,53 @@ it("postflight refuses survivor tampering without repairing it", async (t) => {
   assert.deepEqual(syntheticSnapshot(paths.store), before);
 });
 
+it("does not read same-key different-owner document or revision payloads", async (t) => {
+  const paths = await scratch(t, {}, (db) => {
+    insertDocument(
+      db,
+      999,
+      "synthetic.other-value",
+      OLD_ID,
+      "rewindable",
+      DEFAULT_PAIR,
+      OTHER_PAIR,
+      30,
+    );
+    db.prepare(
+      "UPDATE chord_revisions SET content = ? WHERE document_id = 999",
+    ).run("unrelated-sensitive-collision-revision");
+    db.prepare(
+      "UPDATE chord_documents SET meta = ?, host = ? WHERE id = 999",
+    ).run(
+      "unrelated-sensitive-collision-meta",
+      "unrelated-sensitive-collision-host",
+    );
+  });
+  const db = new DatabaseSync(paths.store, { readOnly: true });
+  const statements = recordStatements(db);
+  try {
+    assert.throws(
+      () => preflightDatabase(db, evaluationOptions(paths.store)),
+      /unexpected old thing ID reference at chord_documents/,
+    );
+    const payloadReads = statements.filter(
+      (sql) =>
+        (sql.includes("chord_documents") &&
+          (sql.includes('"meta"') || sql.includes('"host"'))) ||
+        (sql.includes("chord_revisions") && sql.includes('"content"')),
+    );
+    assert.equal(payloadReads.length >= 2, true);
+    for (const sql of payloadReads) {
+      for (const column of ["owner", "namespace", "kind", "key"]) {
+        assert.match(sql, new RegExp(`"${column}" = \\?`), sql);
+      }
+      assert.doesNotMatch(sql, /WHERE key IN \(/, sql);
+    }
+  } finally {
+    db.close();
+  }
+});
+
 it("authorizer and SQL allowlists exclude unrelated tables and sensitive payloads", async (t) => {
   const paths = await scratch(t, {}, (db) => {
     db.exec(
@@ -1447,12 +1564,7 @@ it("authorizer and SQL allowlists exclude unrelated tables and sensitive payload
       db.prepare("SELECT payload FROM unrelated_sentinel").get(),
     );
     denied.length = 0;
-    const statements: string[] = [];
-    const prepare = db.prepare.bind(db);
-    db.prepare = ((sql: string) => {
-      statements.push(sql);
-      return prepare(sql);
-    }) as DatabaseSync["prepare"];
+    const statements = recordStatements(db);
     assert.equal(
       preflightDatabase(db, evaluationOptions(paths.store)).migrationAllowed,
       true,
@@ -1463,7 +1575,14 @@ it("authorizer and SQL allowlists exclude unrelated tables and sensitive payload
     );
     assert.equal(revisionReads.length > 0, true);
     for (const sql of revisionReads) {
-      assert.match(sql, /WHERE document_id IN \(/, sql);
+      assert.match(
+        sql,
+        /WHERE document_id IN \(SELECT d\.id FROM chord_documents AS d WHERE/,
+        sql,
+      );
+      for (const column of ["owner", "namespace", "kind", "key"]) {
+        assert.match(sql, new RegExp(`"${column}" = \\?`), sql);
+      }
     }
     const outboxReads = statements.filter((sql) =>
       sql.includes("FROM chord_outbox"),
@@ -1477,6 +1596,27 @@ it("authorizer and SQL allowlists exclude unrelated tables and sensitive payload
       );
       assert.doesNotMatch(sql, /SELECT \*|seq, writes/, sql);
     }
+    const pluginStateReads = statements.filter((sql) =>
+      sql.includes(PLUGIN_STATE),
+    );
+    assert.equal(
+      pluginStateReads.some(
+        (sql) =>
+          sql.includes('SELECT "source", "boundary"') &&
+          sql.includes('WHERE CAST("boundary" AS TEXT) LIKE ?') &&
+          !sql.includes('CAST("source" AS TEXT)'),
+      ),
+      true,
+    );
+    assert.equal(
+      pluginStateReads.some(
+        (sql) =>
+          sql.includes('SELECT "source" FROM') &&
+          sql.includes('CAST("source" AS TEXT)') &&
+          sql.includes('CAST("boundary" AS TEXT)'),
+      ),
+      true,
+    );
     const documentPayloadReads = statements.filter(
       (sql) =>
         sql.includes("chord_documents") &&
@@ -1484,7 +1624,10 @@ it("authorizer and SQL allowlists exclude unrelated tables and sensitive payload
     );
     assert.equal(documentPayloadReads.length > 0, true);
     for (const sql of documentPayloadReads) {
-      assert.match(sql, /WHERE key IN \(/, sql);
+      for (const column of ["owner", "namespace", "kind", "key"]) {
+        assert.match(sql, new RegExp(`"${column}" = \\?`), sql);
+      }
+      assert.doesNotMatch(sql, /WHERE key IN \(/, sql);
     }
     for (const sql of statements) {
       assert.doesNotMatch(
@@ -1495,6 +1638,35 @@ it("authorizer and SQL allowlists exclude unrelated tables and sensitive payload
     }
   } finally {
     db.close();
+  }
+});
+
+it("refuses wildcard-like identities before any database read", async (t) => {
+  const paths = await scratch(t);
+  for (const key of ["oldThing", "newThing", "rootWorkspace"] as const) {
+    for (const identity of ["%", "_", "not-a-uuid"]) {
+      const db = new DatabaseSync(paths.store, { readOnly: true });
+      let reads = 0;
+      db.setAuthorizer((action) => {
+        if (action === constants.SQLITE_READ) {
+          reads += 1;
+        }
+        return constants.SQLITE_OK;
+      });
+      try {
+        assert.throws(
+          () =>
+            preflightDatabase(db, {
+              ...evaluationOptions(paths.store),
+              [key]: identity,
+            }),
+          /canonical UUID/,
+        );
+        assert.equal(reads, 0);
+      } finally {
+        db.close();
+      }
+    }
   }
 });
 

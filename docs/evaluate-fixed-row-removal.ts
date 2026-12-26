@@ -145,6 +145,17 @@ const PLUGIN_STATE_COLUMNS = [
   "$v",
 ] as const;
 const PLUGIN_STATE_REFERENCE_COLUMNS = ["source", "boundary"] as const;
+const PLUGIN_STATE_PLUGIN_REFERENCE_COLUMNS = ["boundary"] as const;
+const MUTATED_TABLES = [
+  "chord_documents",
+  "chord_revisions",
+  "chord_meta",
+  THINGS,
+  PLACES,
+  KIND_FORMS,
+] as const;
+const UUID_PATTERN =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 const REQUIRED_COLUMNS: Readonly<Record<string, readonly string[]>> = {
   chord_documents: DOCUMENT_COLUMNS,
@@ -326,9 +337,20 @@ const byJson = (left: Row, right: Row): number => {
   const b = JSON.stringify(right) ?? "";
   return a < b ? -1 : a > b ? 1 : 0;
 };
-const like = (value: string): string => `%${value}%`;
+const like = (value: string): string => {
+  if (/[%_]/.test(value)) {
+    throw new Error("LIKE identity contains an unescaped wildcard");
+  }
+  return `%${value}%`;
+};
 const placeholders = (values: readonly unknown[]): string =>
   values.map(() => "?").join(", ");
+
+function assertUuid(value: string, label: string): void {
+  if (typeof value !== "string" || !UUID_PATTERN.test(value)) {
+    throw new Error(`${label} must be a canonical UUID`);
+  }
+}
 
 function assertOptions(options: EvaluationOptions): void {
   if (options.disposableCopy !== true) {
@@ -344,6 +366,9 @@ function assertOptions(options: EvaluationOptions): void {
       "store, old thing ID, new thing ID, and Root workspace ID are required",
     );
   }
+  assertUuid(options.oldThing, "old thing ID");
+  assertUuid(options.newThing, "new thing ID");
+  assertUuid(options.rootWorkspace, "Root workspace ID");
   if (options.oldThing === options.newThing) {
     throw new Error("old and new thing IDs must differ");
   }
@@ -397,6 +422,21 @@ function requireColumns(
     );
   }
   return names;
+}
+
+function assertNoMutationTriggers(db: DatabaseSync): void {
+  const triggers = selectRows(
+    db,
+    "sqlite_master",
+    ["name", "tbl_name"],
+    `WHERE type = 'trigger' AND tbl_name IN (${placeholders(MUTATED_TABLES)})`,
+    MUTATED_TABLES,
+  );
+  if (triggers.length > 0) {
+    throw new Error(
+      `unsupported trigger on mutated table: ${text(triggers[0]!.tbl_name, "trigger table")}`,
+    );
+  }
 }
 
 function assertIntegrity(db: DatabaseSync, label: string): void {
@@ -536,6 +576,38 @@ function assertIdentityReferences(
   }
 }
 
+function boundaryPlugins(
+  value: SQLOutputValue | undefined,
+  label: string,
+): readonly string[] {
+  if (value === null) {
+    return [];
+  }
+  let stored: unknown;
+  try {
+    stored = JSON.parse(text(value, label));
+  } catch (error) {
+    throw new Error(`${label} is not JSON`, { cause: error });
+  }
+  if (!Array.isArray(stored)) {
+    throw new Error(`${label} is not an array`);
+  }
+  return stored.map((entry, index) => {
+    const boundary = exactObject(
+      entry,
+      ["plugin", "version"],
+      `${label}[${index}]`,
+    );
+    if (
+      typeof boundary.plugin !== "string" ||
+      typeof boundary.version !== "string"
+    ) {
+      throw new Error(`${label}[${index}] has invalid plugin or version`);
+    }
+    return boundary.plugin;
+  });
+}
+
 function readReferenceMetadata(
   db: DatabaseSync,
   options: EvaluationOptions,
@@ -586,14 +658,18 @@ function readReferenceMetadata(
   if (columns[PLUGIN_STATE] !== undefined) {
     const matches = new Map<string, { new: boolean; old: boolean }>();
     for (const needle of needles(options)) {
+      const thingNeedle =
+        needle.kind === "oldThing" || needle.kind === "newThing";
       const found = matchingRows(
         db,
         PLUGIN_STATE,
-        ["source"],
-        PLUGIN_STATE_REFERENCE_COLUMNS,
+        thingNeedle ? ["source"] : ["source", "boundary"],
+        thingNeedle
+          ? PLUGIN_STATE_REFERENCE_COLUMNS
+          : PLUGIN_STATE_PLUGIN_REFERENCE_COLUMNS,
         needle,
       );
-      if (needle.kind === "oldThing" || needle.kind === "newThing") {
+      if (thingNeedle) {
         if (found.length > 0) {
           throw new Error(
             `unexpected ${needle.label} reference at ${PLUGIN_STATE}`,
@@ -603,10 +679,27 @@ function readReferenceMetadata(
       }
       for (const row of found) {
         const source = text(row.source, `${PLUGIN_STATE}.source`);
+        const plugins = boundaryPlugins(
+          row.boundary,
+          `${PLUGIN_STATE}.boundary`,
+        );
+        const old = plugins.includes(OLD_PLUGIN);
+        const currentNew = plugins.includes(NEW_PLUGIN);
+        if (old && currentNew) {
+          throw new Error(
+            `mixed old and new plugin-state reference at ${PLUGIN_STATE}`,
+          );
+        }
+        if (!old && !currentNew) {
+          throw new Error(
+            `unexpected ${needle.label} reference at ${PLUGIN_STATE}`,
+          );
+        }
         const current = matches.get(source) ?? { new: false, old: false };
-        if (needle.kind === "oldPlugin") {
+        if (old) {
           current.old = true;
-        } else {
+        }
+        if (currentNew) {
           current.new = true;
         }
         matches.set(source, current);
@@ -618,12 +711,6 @@ function readReferenceMetadata(
       if (match.old && match.new) {
         throw new Error(
           `mixed old and new plugin-state reference at ${PLUGIN_STATE}`,
-        );
-      }
-      const plugin = match.old ? OLD_PLUGIN : NEW_PLUGIN;
-      if (!source.includes(plugin)) {
-        throw new Error(
-          `unexpected plugin-state reference outside source at ${PLUGIN_STATE}`,
         );
       }
       if (match.old) {
@@ -646,11 +733,35 @@ function readReferenceMetadata(
   };
 }
 
+function documentAddress(
+  options: EvaluationOptions,
+  alias = "",
+): { readonly sql: string; readonly params: SQLOutputValue[] } {
+  const columns = ["owner", "namespace", "kind", "key"] as const;
+  const addresses = [
+    [OLD_VALUE, "chord", OLD_VALUE, options.oldThing],
+    [NEW_VALUE, "chord", NEW_VALUE, options.newThing],
+  ] as const;
+  const sql = addresses
+    .map(
+      () =>
+        `(${columns
+          .map((column) => `${alias}${quote(column)} = ?`)
+          .join(" AND ")})`,
+    )
+    .join(" OR ");
+  return {
+    sql: `(${sql})`,
+    params: addresses.flatMap((address) => [...address]),
+  };
+}
+
 function readReviewedSnapshot(
   db: DatabaseSync,
   options: EvaluationOptions,
   documentIds?: readonly number[],
 ): ReviewedSnapshot {
+  assertNoMutationTriggers(db);
   const columns: Record<string, readonly string[]> = {};
   for (const [table, required] of Object.entries(REQUIRED_COLUMNS)) {
     columns[table] = requireColumns(db, table, required);
@@ -682,16 +793,18 @@ function readReviewedSnapshot(
     `WHERE kind IN (${placeholders([OLD_KIND, NEW_KIND])}) ORDER BY kind`,
     [OLD_KIND, NEW_KIND],
   );
+  const address = documentAddress(options);
   const documents = selectRows(
     db,
     "chord_documents",
     DOCUMENT_COLUMNS,
-    `WHERE key IN (${placeholders(identities)}) ORDER BY key, created_at, id`,
-    identities,
+    `WHERE ${address.sql} ORDER BY key, created_at, id`,
+    address.params,
   );
   const ids =
     documentIds ??
     documents.map((document) => integer(document.id, "document id"));
+  const revisionAddress = documentAddress(options, "d.");
   const revisions =
     ids.length === 0
       ? []
@@ -699,8 +812,9 @@ function readReviewedSnapshot(
           db,
           "chord_revisions",
           REVISION_COLUMNS,
-          `WHERE document_id IN (${placeholders(ids)}) ORDER BY document_id, seq`,
-          ids,
+          `WHERE document_id IN (SELECT d.id FROM chord_documents AS d WHERE ${revisionAddress.sql}) ` +
+            `AND document_id IN (${placeholders(ids)}) ORDER BY document_id, seq`,
+          [...revisionAddress.params, ...ids],
         );
   const metadata = readReferenceMetadata(db, options, columns);
   return {
@@ -989,7 +1103,13 @@ function readChain(
     label,
   );
   const document = exactlyOne(
-    reviewed.documents.filter((row) => row.key === id),
+    reviewed.documents.filter(
+      (row) =>
+        row.key === id &&
+        row.owner === valueName &&
+        row.namespace === "chord" &&
+        row.kind === valueName,
+    ),
     `${label} document identity`,
   );
   const documentId = integer(document.id, `${label} document id`);
@@ -1695,6 +1815,7 @@ export function parseCommandLine(args: readonly string[]): CliRequest {
     rootWorkspace: values.get("rootWorkspace")!,
     store: values.get("store")!,
   };
+  assertOptions(base);
   if (command === "preflight") {
     if (values.has("backup") || values.has("restored")) {
       throw new Error(USAGE);
