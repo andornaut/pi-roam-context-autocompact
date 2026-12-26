@@ -1,19 +1,19 @@
 # Fixed-row internal removal evaluation runbook
 
-Status: CONDITIONAL REAL-RUN CANDIDATE. Disposable-copy work is evaluation only. `--live-store` is permitted only for the exact real run after every expanded condition in this document is met and evidenced. Until then, no live-store use is authorized.
+Status: CONDITIONAL REAL-RUN CANDIDATE. Disposable-copy work is evaluation only. `--live-store` is permitted only for the exact real run after every expanded condition in this document is met and evidenced. Until then, no live-store use is authorized. Pre-execution conditions gate migration. Migration, start, and post-start conditions are evidenced at their scheduled steps and remain mandatory.
 
 The owner exact answer is: "Approve only after the expanded conditions below are met and evidenced; no further scope question if all pass (recommended)".
 
-This is conditional real-run approval, not immediate execution or unconditional execution approval. The agent coordinates and receives statuses and counts only; ansible-ctrl executes. The agent must not access a real, live, or worker store, stop or start a service, deploy, push, merge, publish, or tag.
+This is conditional real-run approval, not immediate execution or unconditional execution approval. The agent coordinates and receives statuses and counts only; ansible-ctrl executes real-run actions. The agent must not access a real, live, or worker store or stop or start a service. Repository review, commit, integration, and push of the exact reviewed revision are preparation under the owner conditional scope. Plugin deployment, publication, and tagging are not authorized by this runbook.
 
 ## Attestation option semantics
 
 Every CLI command and API call requires exactly one attestation. The CLI accepts `--disposable-copy` or `--live-store`, and rejects both flags, neither flag, and duplicate flags. Existing API callers that supply `disposableCopy: true` without a `liveStore` field remain valid. A live API caller supplies `disposableCopy: false` and `liveStore: true`.
 
-| Attestation          | CLI flag            | Report `scope`                 | Authorized meaning                                                                  |
-| -------------------- | ------------------- | ------------------------------ | ----------------------------------------------------------------------------------- |
-| Disposable copy      | `--disposable-copy` | `disposable-server-store-only` | Evaluation on an operator-supplied disposable copy only                             |
-| Conditional live run | `--live-store`      | `live-server-store-only`       | Operator attestation for the exact real run only after every condition is evidenced |
+| Attestation          | CLI flag            | Report `scope`                 | Authorized meaning                                                          |
+| -------------------- | ------------------- | ------------------------------ | --------------------------------------------------------------------------- |
+| Disposable copy      | `--disposable-copy` | `disposable-server-store-only` | Evaluation on an operator-supplied disposable copy only                     |
+| Conditional live run | `--live-store`      | `live-server-store-only`       | Operator attestation for the exact real run under the conditional checklist |
 
 Preflight, backup, verification, and restore reports state the actual attestation scope. Restore keeps its existing `restore-copy-verified` status. Migration results, postflight behavior, and rerun refusal are unchanged.
 
@@ -84,41 +84,41 @@ The 05:28 backup is not sufficient. A patched diagnostic run is not official art
 
 ## Conditional real-run checklist
 
-Every item requires objective recorded evidence. If any item is missing or fails, `--live-store` remains unauthorized. The owner selected the expanded conditional scope, including the listed leftover text and the direct-SQL procedure, subject to all conditions being evidenced.
+Every pre-execution item requires objective recorded evidence before migration. If any pre-execution item is missing or fails, `--live-store` remains unauthorized. Migration, start, and post-start items require evidence at their scheduled steps. The owner selected the expanded conditional scope, including the listed leftover text and the direct-SQL procedure, subject to all conditions being evidenced.
 
 1. **Reviewed live-option artifacts and repeated rehearsal.** Record the exact live-option commit and all three file hashes, main's independent gate result, and a repeated official rehearsal on those exact artifacts. The rehearsal evidence must include table and row counts, only the five intended deletions, identical restore, and refused second migrate.
 2. **Named operator, public-API principal, release, and idle boundary.** Record the named operator, the named public-API principal, the exact release, and the idle maintenance boundary with its start, end, and objective idle evidence. Placeholders in this document are not evidence.
-3. **Idle stop and service configuration.** At the approved idle boundary, ansible-ctrl records the `systemctl --user pi-roam.service stop` action, the `Restart=always` configuration, and service statuses and counts. The agent receives statuses and counts only. The start action occurs only after successful postflight or the failure response below.
-4. **Fresh full backup and tool backup.** After the idle stop, ansible-ctrl creates a fresh full backup of `~/.local/share/pi/pis/default` in a new `0700` folder under `~/.local/state/pi-roam-migrations`, plus the tool server-store backup. Record the new folder mode, fresh timestamp, complete file manifest, file counts and hashes, source and backup identity, and distinct paths. The older 05:28 backup cannot satisfy this item.
-5. **Separate file-by-file restore proof.** Restore the fresh full backup to a separate new location and compare every file byte for byte, including any database sidecars present. Record the manifest comparison and restore counts. No restore may replace a store. The candidate `restore` command only creates a new distinct copy; any external recovery procedure is separate and must preserve this boundary.
-6. **Fresh preflight and public survivor verification.** Run fresh preflight on a copy of the fresh full backup and record `migrationAllowed: true`, the one-base `none` inventory, positive revisions, equal pair and name, integrity results, and the actual report scope. The named public-API principal must record the survivor pair and name comparison and the visible Settings count. A stale copy or the 05:28 backup is not evidence.
-7. **Whole-store reference classification and owner acceptance.** Record the classification of every old and new reference across the whole store, including the leftover text listed in message `6af784b3-4c67-4d21-8446-b7360361ec02`: Markdown revisions and plugin-state, control, sessions, workspaces, and requests records. Record counts and locations and the owner's explicit acceptance of each leftover reference. No reference may be deleted implicitly.
-8. **Direct-SQL procedure acceptance.** Record the owner's explicit acceptance of direct SQL without Chord outbox replication and of the exact direct-SQL procedure. This acceptance does not replace the post-start runtime, worker, outbox, or retirement-job checks.
-9. **Approved live-option migrate and postflight.** Only after items 1 through 8 are evidenced may ansible-ctrl execute the exact reviewed live-option migrate with `--live-store` and the fresh tool backup. Record the `live-server-store-only` report scope, the five intended deletions, backup correspondence, transaction and revision-predicate checks, integrity and foreign-key results, postflight counts, and refused rerun. The agent does not execute the migration.
-10. **Start and expanded verification.** After successful postflight, ansible-ctrl performs the approved `systemctl --user pi-roam.service start` action with `Restart=always` and records objective evidence for all of the following:
+3. **Pre-stop public baseline.** After items 1 and 2 and before the idle stop, the authorized public-API principal records the fresh survivor pair, name, visible Settings count, and central Plugin settings discovery baseline. Record the timestamp, counts, and comparison evidence. This public baseline is not a substitute for offline preflight.
+4. **Idle stop and service configuration.** At the approved idle boundary, ansible-ctrl records the `systemctl --user pi-roam.service stop` action, the `Restart=always` configuration, and service statuses and counts. The agent receives statuses and counts only. The service remains stopped through backup, restore proof, offline preflight, migration, and postflight. Start occurs only after successful postflight or under the failure recovery procedure below.
+5. **Fresh full backup and tool backup.** After the idle stop, ansible-ctrl creates a fresh full backup of `~/.local/share/pi/pis/default` in a new `0700` folder under `~/.local/state/pi-roam-migrations`, plus the tool server-store backup. Record the new folder mode, fresh timestamp, complete file manifest, file counts and hashes, source and backup identity, and distinct paths. The older 05:28 backup cannot satisfy this item.
+6. **Pre-execution rollback proof in a separate location.** Restore the fresh full backup to a separate new location and compare every file byte for byte, including any database sidecars present. Record the manifest comparison and restore counts. The original store remains untouched. The candidate `restore` command only creates a new distinct copy and does not replace the original store. This proof is not failure recovery.
+7. **Fresh offline preflight.** Run fresh offline preflight on a copy of the fresh full backup and record `migrationAllowed: true`, the one-base `none` inventory, positive revisions, equal pair and name, integrity results, the actual report scope, and the comparison with the item 3 public baseline. A stale copy or the 05:28 backup is not evidence. No public-API verification is scheduled while Pi Roam is stopped.
+8. **Whole-store reference classification and owner acceptance.** Record the classification of every old and new reference across the whole store, including the leftover text listed in message `6af784b3-4c67-4d21-8446-b7360361ec02`: Markdown revisions and plugin-state, control, sessions, workspaces, and requests records. Record counts and locations and the owner's explicit acceptance of each leftover reference. No reference may be deleted implicitly.
+9. **Direct-SQL procedure acceptance.** Record the owner's explicit acceptance of direct SQL without Chord outbox replication and of the exact direct-SQL procedure. This acceptance does not replace the post-start runtime, worker, outbox, or retirement-job checks.
+10. **Approved live-option migrate and postflight.** Only after items 1 through 9 are evidenced may ansible-ctrl execute the exact reviewed live-option migrate with `--live-store` and the fresh tool backup. Record the `live-server-store-only` report scope, the five intended deletions, backup correspondence, transaction and revision-predicate checks, integrity and foreign-key results, postflight counts, and refused rerun. The agent does not execute the migration.
+11. **Start and expanded verification.** After successful postflight, ansible-ctrl performs the approved `systemctl --user pi-roam.service start` action with `Restart=always`. The authorized public-API principal repeats the survivor pair, name, visible Settings count, and central Plugin settings discovery verification together with the following objective checks:
+    - Unchanged new threshold pair and display name, exactly one visible Settings thing, and central Plugin settings discovery matching the item 3 baseline.
     - Old-row absence in the server store and every worker store.
-    - Unchanged new threshold pair and display name.
-    - Exactly one visible Settings thing.
-    - Central Plugin settings discovery.
     - The loaded plugin and workers, with every worker store checked.
     - Relevant outbox rows and retirement jobs, including their counts and completion state.
     - The exact running source revision matching the reviewed live-option release.
 
 A normal start alone does not prove cache invalidation, central discovery, worker state, or retirement-job completion. Each item requires its own recorded check.
 
-### Failure response
+### Failure recovery after an approved live migration
 
-Any failure requires stop, restore of the fresh full backup, start, and verification. ansible-ctrl must use the separately approved full-backup recovery procedure and record the file-by-file restore evidence. No restore may replace a store through the candidate `restore` command. Do not retry the migration automatically.
+Any failed pre-execution condition stops the procedure and leaves the original store untouched. Any failure after an approved live migration requires stop, restoration of the fresh full backup to the original data directory, start, and verification. The owner conditionally approved this external operator recovery only under that conditional approval. ansible-ctrl executes the separate recovery procedure and records file-by-file recovery evidence. It is separate from the candidate `restore` command, which only creates a new distinct copy and never replaces a store. Do not retry the migration automatically.
 
 ## Required sequence
 
 1. Repeated rehearsal and the named release come first.
-2. The idle stop and fresh backup and rollback proof come next.
-3. Fresh preflight and public survivor verification follow.
-4. Only then may the approved live-option migrate and postflight occur.
-5. Start and the expanded verification come last.
+2. Before the idle stop, the authorized public-API principal records the fresh survivor pair, name, visible Settings count, and central discovery baseline.
+3. Stop at the idle boundary, create the fresh full and tool backups, and prove separate-location restore.
+4. Run fresh offline preflight on a copy of the fresh backup and complete reference classification and direct-SQL acceptance.
+5. Only then may the approved live-option migrate and postflight occur.
+6. After start, repeat public survivor pair, name, and central discovery verification together with old-row absence, worker stores, loaded plugin and workers, outbox or retirement jobs, and the exact running revision.
 
-The agent coordinates and receives statuses and counts only; ansible-ctrl executes every real-run action. No restore may replace a store through this candidate.
+The agent coordinates and receives statuses and counts only; ansible-ctrl executes every real-run action. No restore may replace a store through the candidate `restore` command. External failure recovery is permitted only under the conditional approval described above.
 
 ## Operator placeholders
 
@@ -134,7 +134,7 @@ NEW_THING_ID=OPERATOR_SUPPLIED_NEW_THING_UUID
 ROOT_WORKSPACE_ID=OPERATOR_SUPPLIED_ROOT_WORKSPACE_UUID
 ```
 
-Run each command separately and stop on any error or unexpected report. The commands print status and reviewed metadata, not store rows. These commands use `--disposable-copy` and are evaluation only. Do not substitute `--live-store` until every conditional checklist item is evidenced and ansible-ctrl is executing the approved real run.
+Run each command separately and stop on any error or unexpected report. The commands print status and reviewed metadata, not store rows. These commands use `--disposable-copy` and are evaluation only. Do not substitute `--live-store` until every pre-execution conditional checklist item is evidenced and ansible-ctrl is executing the approved real run. Migration, start, and post-start items remain mandatory at their scheduled steps.
 
 ## Disposable-copy rehearsal
 
