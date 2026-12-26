@@ -37,7 +37,6 @@ import {
   type BackupOptions,
   createBackup,
   type EvaluationOptions,
-  type HistoryMode,
   migrateStore,
   NEW_KIND,
   NEW_PLUGIN,
@@ -167,7 +166,7 @@ async function seededSurvivor(
   }, context);
 }
 
-// Synthetic public-harness evidence only. This does not exercise fixed-row internal SQL or a deployed runtime.
+// Synthetic non-fixed public-harness evidence only. This is not fixed-row SQL or deployed proof.
 it("current plugin public harness does not reseed a removed old kind", async () => {
   const k = await publicHarness();
   try {
@@ -199,16 +198,19 @@ it("current plugin public harness does not reseed a removed old kind", async () 
 });
 
 type Row = Record<string, SQLOutputValue>;
+type FixtureHistory = "none" | "latest" | "rewindable";
 type FixtureOptions = {
   readonly newName?: string;
   readonly oldName?: string;
   readonly newPair?: ThresholdPair;
   readonly oldPair?: ThresholdPair;
-  readonly newHistory?: HistoryMode;
-  readonly oldHistory?: HistoryMode;
+  readonly newHistory?: FixtureHistory;
+  readonly oldHistory?: FixtureHistory;
+  readonly newRevision?: number;
+  readonly oldRevision?: number;
   readonly newFixed?: boolean;
   readonly oldFixed?: boolean;
-  readonly failLateMetaUpdate?: boolean;
+  readonly failLateDelete?: boolean;
 };
 type Paths = {
   readonly backup: string;
@@ -479,10 +481,10 @@ function insertDocument(
   id: number,
   valueName: string,
   thing: string,
-  history: HistoryMode,
+  history: FixtureHistory,
   pair: ThresholdPair,
-  olderPair: ThresholdPair,
   seq: number,
+  revision = 2,
 ): void {
   insertRow(
     db,
@@ -512,13 +514,12 @@ function insertDocument(
       seq,
       null,
       null,
-      2,
+      revision,
       1,
       "0123456789abcdef",
       null,
     ],
   );
-  insertBase(db, id, seq - 5, olderPair);
   insertBase(db, id, seq, pair);
 }
 
@@ -562,15 +563,14 @@ function insertForm(db: DatabaseSync, kind: string): void {
 function seed(store: string, options: FixtureOptions): void {
   const db = new DatabaseSync(store);
   try {
-    const schema = options.failLateMetaUpdate
-      ? SCHEMA.replace(
-          "    outbox_floor INTEGER NOT NULL\n  ) STRICT;",
-          "    outbox_floor INTEGER NOT NULL,\n" +
-            "    CONSTRAINT forced_late_transaction_failure CHECK (last_seq < 21)\n" +
-            "  ) STRICT;",
-        )
-      : SCHEMA;
-    db.exec(schema);
+    db.exec(SCHEMA);
+    if (options.failLateDelete) {
+      db.exec(`
+        CREATE TABLE fixture_late_guard (
+          kind TEXT NOT NULL REFERENCES ${quote(KIND_FORMS)}(kind) ON DELETE RESTRICT
+        ) STRICT;
+      `);
+    }
     insertRow(db, "chord_store_schema", ["singleton", "version"], [1, 4]);
     insertRow(
       db,
@@ -594,25 +594,28 @@ function seed(store: string, options: FixtureOptions): void {
     );
     insertForm(db, OLD_KIND);
     insertForm(db, NEW_KIND);
+    if (options.failLateDelete) {
+      insertRow(db, "fixture_late_guard", ["kind"], [OLD_KIND]);
+    }
     insertDocument(
       db,
       7,
       OLD_VALUE,
       OLD_ID,
-      options.oldHistory ?? "rewindable",
+      options.oldHistory ?? "none",
       options.oldPair ?? DEFAULT_PAIR,
-      OTHER_PAIR,
       10,
+      options.oldRevision ?? 3,
     );
     insertDocument(
       db,
       8,
       NEW_VALUE,
       NEW_ID,
-      options.newHistory ?? "rewindable",
+      options.newHistory ?? "none",
       options.newPair ?? DEFAULT_PAIR,
-      OTHER_PAIR,
       11,
+      options.newRevision ?? 2,
     );
     insertRow(
       db,
@@ -781,7 +784,7 @@ function assertPreflightRefusal(paths: Paths, expected: RegExp): void {
   assert.deepEqual(syntheticSnapshot(paths.store), before);
 }
 
-it("preflight accepts exactly two fixed rows without writing", async (t) => {
+it("preflight accepts one base per fixed row without writing", async (t) => {
   const paths = await scratch(t);
   const before = syntheticSnapshot(paths.store);
   const report = preflightStore(evaluationOptions(paths.store));
@@ -793,13 +796,17 @@ it("preflight accepts exactly two fixed rows without writing", async (t) => {
   assert.deepEqual(report.differences, []);
   assert.equal(report.old.fixed, true);
   assert.equal(report.new.fixed, true);
-  assert.equal(report.old.revisionCount, 2);
-  assert.equal(report.new.revisionCount, 2);
+  assert.equal(report.old.history, "none");
+  assert.equal(report.new.history, "none");
+  assert.equal(report.old.revision, 3);
+  assert.equal(report.new.revision, 2);
+  assert.equal(report.old.revisionCount, 1);
+  assert.equal(report.new.revisionCount, 1);
   assert.deepEqual(report.old.pair, DEFAULT_PAIR);
   assert.deepEqual(report.new.pair, DEFAULT_PAIR);
   assert.equal(report.inventory.chordTableReferences, 0);
   assert.equal(report.inventory.documents, 2);
-  assert.equal(report.inventory.revisions, 4);
+  assert.equal(report.inventory.revisions, 2);
   assert.equal(report.inventory.things, 2);
   assert.deepEqual(syntheticSnapshot(paths.store), before);
 });
@@ -981,28 +988,65 @@ it("refuses an additional new place and a wrong Root workspace", async (t) => {
   assertPreflightRefusal(wrongRoot, /expected active Root place/);
 });
 
-it("refuses extra revisions and additional document identities", async (t) => {
-  const revisions = await scratch(t, {}, (db) => {
+it("refuses zero, two, and non-base revisions", async (t) => {
+  const zero = await scratch(t, {}, (db) => {
+    db.prepare("DELETE FROM chord_revisions WHERE document_id = 7").run();
+  });
+  assertPreflightRefusal(
+    zero,
+    /expected exactly one old base revision, found 0/,
+  );
+  const two = await scratch(t, {}, (db) => {
     insertBase(db, 7, 12, DEFAULT_PAIR);
   });
   assertPreflightRefusal(
-    revisions,
-    /expected exactly two old revisions, found 3/,
+    two,
+    /expected exactly one old base revision, found 2/,
   );
+  const nonBase = await scratch(t, {}, (db) => {
+    db.prepare(
+      "UPDATE chord_revisions SET kind = 'delta' WHERE document_id = 7",
+    ).run();
+  });
+  assertPreflightRefusal(nonBase, /old base revision is not a full base/);
+});
+
+it("refuses additional document identities", async (t) => {
   const document = await scratch(t, {}, (db) => {
-    insertDocument(
-      db,
-      9,
-      OLD_VALUE,
-      EXTRA_ID,
-      "rewindable",
-      DEFAULT_PAIR,
-      OTHER_PAIR,
-      12,
-    );
+    insertDocument(db, 9, OLD_VALUE, EXTRA_ID, "none", DEFAULT_PAIR, 12);
     db.prepare("UPDATE chord_documents SET retired_at = 15 WHERE id = 9").run();
   });
   assertPreflightRefusal(document, /unexpected old plugin identity reference/);
+});
+
+for (const label of ["old", "new"] as const) {
+  for (const history of ["latest", "rewindable"] as const) {
+    it(`refuses ${history} history on the ${label} document`, async (t) => {
+      const paths = await scratch(
+        t,
+        label === "old" ? { oldHistory: history } : { newHistory: history },
+      );
+      assertPreflightRefusal(
+        paths,
+        new RegExp(
+          `${label} document history ${history} is refused; only none is supported`,
+        ),
+      );
+    });
+  }
+}
+
+it("refuses non-positive document revisions", async (t) => {
+  const oldZero = await scratch(t, { oldRevision: 0 });
+  assertPreflightRefusal(
+    oldZero,
+    /old document revision must be a positive safe integer/,
+  );
+  const newNegative = await scratch(t, { newRevision: -1 });
+  assertPreflightRefusal(
+    newNegative,
+    /new document revision must be a positive safe integer/,
+  );
 });
 
 it("refuses unknown core columns and unsupported schema or history", async (t) => {
@@ -1020,7 +1064,10 @@ it("refuses unknown core columns and unsupported schema or history", async (t) =
         "UPDATE chord_documents SET history = 'unknown' WHERE id = 7",
     );
   });
-  assertPreflightRefusal(history, /unsupported history: unknown/);
+  assertPreflightRefusal(
+    history,
+    /old document history unknown is refused; only none is supported/,
+  );
 });
 
 const referenceCases = [
@@ -1208,6 +1255,25 @@ it("refuses a stale backup and leaves both snapshots unchanged", async (t) => {
   assert.deepEqual(syntheticSnapshot(paths.backup), backup);
 });
 
+it("refuses a backup whose reviewed chord metadata differs", async (t) => {
+  const paths = await scratch(t);
+  await createBackup(backupOptions(paths));
+  const db = new DatabaseSync(paths.store);
+  try {
+    db.prepare("UPDATE chord_meta SET last_seq = 21 WHERE singleton = 1").run();
+  } finally {
+    db.close();
+  }
+  const before = syntheticSnapshot(paths.store);
+  const backup = syntheticSnapshot(paths.backup);
+  assert.throws(
+    () => verifyBackupPair(backupOptions(paths)),
+    /does not exactly match/,
+  );
+  assert.deepEqual(syntheticSnapshot(paths.store), before);
+  assert.deepEqual(syntheticSnapshot(paths.backup), backup);
+});
+
 it("verify-backup rejects foreign key violations", async (t) => {
   const paths = await scratch(t);
   await createBackup(backupOptions(paths));
@@ -1230,129 +1296,119 @@ it("verify-backup rejects foreign key violations", async (t) => {
   );
 });
 
-for (const history of ["none", "latest", "rewindable"] as const) {
-  it(`migrates and postflights ${history} history while preserving the survivor and backup`, async (t) => {
-    const paths = await scratch(t, {
-      newName: CUSTOM_NAME,
-      oldName: CUSTOM_NAME,
-      oldHistory: history,
-    });
-    await createBackup(backupOptions(paths));
-    const before = syntheticSnapshot(paths.backup);
-    const result = migrateStore(backupOptions(paths));
-    const sequence = history === "none" ? null : 21;
-    assert.equal(result.status, "evaluated-copy");
-    assert.equal(result.history, history);
-    assert.equal(result.retirementSeq, sequence);
-    assert.equal(
-      result.oldDocument,
-      history === "none" ? "deleted" : "retired",
-    );
-    assert.equal(
-      query(
-        paths.store,
-        `SELECT * FROM ${quote(THINGS)} WHERE thing = ?`,
-        OLD_ID,
-      ).length,
-      0,
-    );
-    assert.equal(
-      query(
-        paths.store,
-        `SELECT * FROM ${quote(PLACES)} WHERE thing = ?`,
-        OLD_ID,
-      ).length,
-      0,
-    );
-    assert.equal(
-      query(
-        paths.store,
-        `SELECT * FROM ${quote(KIND_FORMS)} WHERE kind = ?`,
-        OLD_KIND,
-      ).length,
-      0,
-    );
-    const beforeDb = new DatabaseSync(paths.backup, { readOnly: true });
-    const afterDb = new DatabaseSync(paths.store, { readOnly: true });
-    try {
-      for (const table of [THINGS, PLACES]) {
-        assert.deepEqual(
-          one(afterDb, `SELECT * FROM ${quote(table)} WHERE thing = ?`, NEW_ID),
-          one(
-            beforeDb,
-            `SELECT * FROM ${quote(table)} WHERE thing = ?`,
-            NEW_ID,
-          ),
-        );
-      }
-      assert.deepEqual(
-        one(
-          afterDb,
-          `SELECT * FROM ${quote(KIND_FORMS)} WHERE kind = ?`,
-          NEW_KIND,
-        ),
-        one(
-          beforeDb,
-          `SELECT * FROM ${quote(KIND_FORMS)} WHERE kind = ?`,
-          NEW_KIND,
-        ),
-      );
-      assert.deepEqual(
-        one(afterDb, "SELECT * FROM chord_documents WHERE id = 8"),
-        one(beforeDb, "SELECT * FROM chord_documents WHERE id = 8"),
-      );
-      assert.deepEqual(
-        all(
-          afterDb,
-          "SELECT * FROM chord_revisions WHERE document_id = 8 ORDER BY seq",
-        ),
-        all(
-          beforeDb,
-          "SELECT * FROM chord_revisions WHERE document_id = 8 ORDER BY seq",
-        ),
-      );
-      assert.deepEqual(
-        all(afterDb, `SELECT * FROM ${quote(ROLES)}`),
-        all(beforeDb, `SELECT * FROM ${quote(ROLES)}`),
-      );
-      assert.deepEqual(
-        all(afterDb, `SELECT * FROM ${quote(PLUGIN_STATE)}`),
-        all(beforeDb, `SELECT * FROM ${quote(PLUGIN_STATE)}`),
-      );
-    } finally {
-      afterDb.close();
-      beforeDb.close();
-    }
-    const oldDocument = query(
-      paths.store,
-      "SELECT retired_at FROM chord_documents WHERE id = 7",
-    )[0];
-    const oldRevisions = query(
-      paths.store,
-      "SELECT seq FROM chord_revisions WHERE document_id = 7 ORDER BY seq",
-    );
-    if (history === "none") {
-      assert.equal(oldDocument, undefined);
-      assert.equal(oldRevisions.length, 0);
-    } else {
-      assert.equal(oldDocument?.retired_at, sequence);
-      assert.equal(oldRevisions.length, history === "rewindable" ? 2 : 0);
-    }
-    assert.equal(
-      query(paths.store, "SELECT last_seq FROM chord_meta")[0]?.last_seq,
-      history === "none" ? 20 : 21,
-    );
-    assert.deepEqual(syntheticSnapshot(paths.backup), before);
-    const migrated = syntheticSnapshot(paths.store);
-    const postflight = postflightStore(backupOptions(paths));
-    assert.equal(postflight.status, "postflight-ok");
-    assert.equal(postflight.relevantOutboxRows, 0);
-    assert.deepEqual(syntheticSnapshot(paths.store), migrated);
-    assert.throws(() => migrateStore(backupOptions(paths)));
-    assert.deepEqual(syntheticSnapshot(paths.store), migrated);
-    assert.deepEqual(syntheticSnapshot(paths.backup), before);
+it("migrates and postflights none history while preserving the survivor and backup", async (t) => {
+  const paths = await scratch(t, {
+    newName: CUSTOM_NAME,
+    oldName: CUSTOM_NAME,
   });
-}
+  await createBackup(backupOptions(paths));
+  const before = syntheticSnapshot(paths.backup);
+  const result = migrateStore(backupOptions(paths));
+  assert.deepEqual(result, {
+    history: "none",
+    newThing: NEW_ID,
+    oldDocument: "deleted",
+    oldThing: OLD_ID,
+    status: "evaluated-copy",
+  });
+  assert.equal(
+    query(paths.store, `SELECT * FROM ${quote(THINGS)} WHERE thing = ?`, OLD_ID)
+      .length,
+    0,
+  );
+  assert.equal(
+    query(paths.store, `SELECT * FROM ${quote(PLACES)} WHERE thing = ?`, OLD_ID)
+      .length,
+    0,
+  );
+  assert.equal(
+    query(
+      paths.store,
+      `SELECT * FROM ${quote(KIND_FORMS)} WHERE kind = ?`,
+      OLD_KIND,
+    ).length,
+    0,
+  );
+  const beforeDb = new DatabaseSync(paths.backup, { readOnly: true });
+  const afterDb = new DatabaseSync(paths.store, { readOnly: true });
+  try {
+    for (const table of [THINGS, PLACES]) {
+      assert.deepEqual(
+        one(afterDb, `SELECT * FROM ${quote(table)} WHERE thing = ?`, NEW_ID),
+        one(beforeDb, `SELECT * FROM ${quote(table)} WHERE thing = ?`, NEW_ID),
+      );
+    }
+    assert.deepEqual(
+      one(
+        afterDb,
+        `SELECT * FROM ${quote(KIND_FORMS)} WHERE kind = ?`,
+        NEW_KIND,
+      ),
+      one(
+        beforeDb,
+        `SELECT * FROM ${quote(KIND_FORMS)} WHERE kind = ?`,
+        NEW_KIND,
+      ),
+    );
+    assert.deepEqual(
+      one(afterDb, "SELECT * FROM chord_documents WHERE id = 8"),
+      one(beforeDb, "SELECT * FROM chord_documents WHERE id = 8"),
+    );
+    assert.deepEqual(
+      all(
+        afterDb,
+        "SELECT * FROM chord_revisions WHERE document_id = 8 ORDER BY seq",
+      ),
+      all(
+        beforeDb,
+        "SELECT * FROM chord_revisions WHERE document_id = 8 ORDER BY seq",
+      ),
+    );
+    assert.deepEqual(
+      one(afterDb, "SELECT * FROM chord_meta"),
+      one(beforeDb, "SELECT * FROM chord_meta"),
+    );
+    assert.deepEqual(
+      all(afterDb, `SELECT * FROM ${quote(ROLES)}`),
+      all(beforeDb, `SELECT * FROM ${quote(ROLES)}`),
+    );
+    assert.deepEqual(
+      all(afterDb, `SELECT * FROM ${quote(PLUGIN_STATE)}`),
+      all(beforeDb, `SELECT * FROM ${quote(PLUGIN_STATE)}`),
+    );
+  } finally {
+    afterDb.close();
+    beforeDb.close();
+  }
+  const oldDocument = query(
+    paths.store,
+    "SELECT id FROM chord_documents WHERE id = 7",
+  )[0];
+  const oldRevisions = query(
+    paths.store,
+    "SELECT seq FROM chord_revisions WHERE document_id = 7 ORDER BY seq",
+  );
+  assert.equal(oldDocument, undefined);
+  assert.equal(oldRevisions.length, 0);
+  assert.equal(
+    query(paths.store, "SELECT last_seq FROM chord_meta")[0]?.last_seq,
+    20,
+  );
+  assert.deepEqual(syntheticSnapshot(paths.backup), before);
+  const migrated = syntheticSnapshot(paths.store);
+  const postflight = postflightStore(backupOptions(paths));
+  assert.equal(postflight.status, "postflight-ok");
+  assert.equal(postflight.history, "none");
+  assert.equal(postflight.oldDocument, "deleted");
+  assert.equal(postflight.relevantOutboxRows, 0);
+  assert.deepEqual(syntheticSnapshot(paths.store), migrated);
+  assert.throws(
+    () => migrateStore(backupOptions(paths)),
+    /expected exactly one old thing/,
+  );
+  assert.deepEqual(syntheticSnapshot(paths.store), migrated);
+  assert.deepEqual(syntheticSnapshot(paths.backup), before);
+});
 
 it("preserves unrelated outbox rows but postflight refuses a new relevant row", async (t) => {
   const paths = await scratch(t, {}, (db) => {
@@ -1388,7 +1444,6 @@ it("preserves unrelated outbox rows but postflight refuses a new relevant row", 
 for (const table of [
   "chord_documents",
   "chord_revisions",
-  "chord_meta",
   THINGS,
   PLACES,
   KIND_FORMS,
@@ -1407,17 +1462,14 @@ for (const table of [
   });
 }
 
-it("rolls back after a forced late transaction failure", async (t) => {
-  const paths = await scratch(t, {
-    oldHistory: "rewindable",
-    failLateMetaUpdate: true,
-  });
+it("rolls back after a synthetic foreign key refuses the late kind-form delete", async (t) => {
+  const paths = await scratch(t, { failLateDelete: true });
   await createBackup(backupOptions(paths));
   const before = syntheticSnapshot(paths.store);
   const backup = syntheticSnapshot(paths.backup);
   assert.throws(
     () => migrateStore(backupOptions(paths)),
-    /CHECK constraint failed/,
+    /FOREIGN KEY constraint failed/,
   );
   assert.deepEqual(syntheticSnapshot(paths.store), before);
   assert.deepEqual(syntheticSnapshot(paths.backup), backup);
@@ -1479,9 +1531,8 @@ it("does not read same-key different-owner document or revision payloads", async
       999,
       "synthetic.other-value",
       OLD_ID,
-      "rewindable",
+      "none",
       DEFAULT_PAIR,
-      OTHER_PAIR,
       30,
     );
     db.prepare(

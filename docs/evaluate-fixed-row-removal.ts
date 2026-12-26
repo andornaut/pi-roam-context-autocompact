@@ -22,7 +22,6 @@ const PLACES = "pi.things.store:pi.things.places";
 const KIND_FORMS = "pi.things.store:pi.things.kind-forms";
 const ROLES = "pi.things.store:pi.things.roles";
 const PLUGIN_STATE = "pi.plugin-state.store:pi.plugin-state.source-records";
-const HISTORIES = ["none", "latest", "rewindable"] as const;
 const RUNGS = ["viewer", "participant", "editor", "admin"] as const;
 const SUPPORTED_CHORD_SCHEMA = 4;
 
@@ -149,7 +148,6 @@ const PLUGIN_STATE_PLUGIN_REFERENCE_COLUMNS = ["boundary"] as const;
 const MUTATED_TABLES = [
   "chord_documents",
   "chord_revisions",
-  "chord_meta",
   THINGS,
   PLACES,
   KIND_FORMS,
@@ -200,7 +198,7 @@ type MutableReviewedSnapshot = {
     ? Row[]
     : ReviewedSnapshot[Key];
 };
-export type HistoryMode = (typeof HISTORIES)[number];
+export type HistoryMode = "none";
 export type ThresholdPair = {
   readonly backgroundKiB: number;
   readonly blockingKiB: number;
@@ -225,7 +223,7 @@ export type ChainReport = {
   readonly name: string;
   readonly pair: ThresholdPair;
   readonly revision: number;
-  readonly revisionCount: 2;
+  readonly revisionCount: 1;
   readonly thing: string;
 };
 export type ReferenceTableReport = {
@@ -554,19 +552,13 @@ function assertIdentityReferences(
         needle.kind === "oldThing" || needle.kind === "oldPlugin";
       const expectedThing = oldNeedle ? options.oldThing : options.newThing;
       const expectedValue = oldNeedle ? OLD_VALUE : NEW_VALUE;
-      const retirementMatches =
-        phase === "before"
-          ? oldNeedle
-            ? row.retired_at === null
-            : row.retired_at === null
-          : oldNeedle
-            ? row.retired_at !== null
-            : row.retired_at === null;
+      const allowed = phase === "before" || !oldNeedle;
       if (
+        !allowed ||
         row.key !== expectedThing ||
         row.owner !== expectedValue ||
         row.kind !== expectedValue ||
-        !retirementMatches
+        row.retired_at !== null
       ) {
         throw new Error(
           `unexpected ${needle.label} reference at chord_documents`,
@@ -1126,11 +1118,19 @@ function readChain(
     );
   }
   const history = text(document.history, `${label} document history`);
-  if (!HISTORIES.includes(history as HistoryMode)) {
-    throw new Error(`${label} document has unsupported history: ${history}`);
+  if (history !== "none") {
+    throw new Error(
+      `${label} document history ${history} is refused; only none is supported`,
+    );
   }
-  if (integer(document.revision, `${label} document revision`) !== 2) {
-    throw new Error(`${label} document must have revision 2`);
+  const documentRevision = integer(
+    document.revision,
+    `${label} document revision`,
+  );
+  if (documentRevision <= 0) {
+    throw new Error(
+      `${label} document revision must be a positive safe integer`,
+    );
   }
   const version = integer(document.version, `${label} document version`);
   integer(document.created_at, `${label} document created_at`);
@@ -1144,29 +1144,23 @@ function readChain(
   const revisions = reviewed.revisions.filter(
     (row) => row.document_id === documentId,
   );
-  if (revisions.length !== 2) {
-    throw new Error(
-      `expected exactly two ${label} revisions, found ${revisions.length}`,
-    );
+  const base = exactlyOne(revisions, `${label} base revision`);
+  integer(base.seq, `${label} base revision seq`);
+  const baseVersion = integer(base.version, `${label} base revision version`);
+  if (base.kind !== "base") {
+    throw new Error(`${label} base revision is not a full base`);
   }
-  const pairs = revisions.map((revision, index) => {
-    integer(revision.seq, `${label} revision seq`);
-    integer(revision.version, `${label} revision version`);
-    if (revision.kind !== "base") {
-      throw new Error(`${label} revision ${index + 1} is not a full base`);
-    }
-    return pairOf(revision.content, `${label} revision ${index + 1}`);
-  });
-  if (revisions[1]!.version !== version) {
+  const pair = pairOf(base.content, `${label} base revision`);
+  if (baseVersion !== version) {
     throw new Error(`${label} current base and document versions differ`);
   }
   return {
     document,
     documentId,
     form,
-    history: history as HistoryMode,
+    history,
     name: text(thing.name, `${label} name`),
-    pair: pairs[1]!,
+    pair,
     place,
     revisions,
     thing,
@@ -1238,7 +1232,7 @@ function publicChain(chain: ChainState): ChainReport {
     name: chain.name,
     pair: chain.pair,
     revision: integer(chain.document.revision, "document revision"),
-    revisionCount: 2,
+    revisionCount: 1,
     thing: chain.thingId,
   };
 }
@@ -1379,38 +1373,7 @@ function cloneReviewed(before: ReviewedSnapshot): MutableReviewedSnapshot {
   };
 }
 
-function retirementSequence(
-  db: DatabaseSync,
-  before: ReviewedSnapshot,
-  plan: Plan,
-): number | null {
-  if (plan.old.history === "none") {
-    return null;
-  }
-  const meta = exactlyOne(before.chordMeta, "chord meta singleton");
-  let floor = integer(meta.last_seq, "chord_meta.last_seq");
-  const maxima = [
-    one(db, "SELECT MAX(seq) AS seq FROM chord_revisions")?.seq,
-    one(db, "SELECT MAX(created_at) AS seq FROM chord_documents")?.seq,
-    one(db, "SELECT MAX(retired_at) AS seq FROM chord_documents")?.seq,
-  ];
-  for (const value of maxima) {
-    if (value !== null && value !== undefined) {
-      floor = Math.max(floor, integer(value, "sequence maximum"));
-    }
-  }
-  const sequence = floor + 1;
-  if (!Number.isSafeInteger(sequence)) {
-    throw new Error("revision sequence exhausted");
-  }
-  return sequence;
-}
-
-function expectedAfter(
-  before: ReviewedSnapshot,
-  plan: Plan,
-  sequence: number | null,
-): ReviewedSnapshot {
+function expectedAfter(before: ReviewedSnapshot, plan: Plan): ReviewedSnapshot {
   const expected = cloneReviewed(before);
   expected.things = expected.things.filter(
     (row) => row.thing !== plan.old.thingId,
@@ -1421,25 +1384,12 @@ function expectedAfter(
   expected.kindForms = expected.kindForms.filter(
     (row) => row.kind !== OLD_KIND,
   );
-  expected.documents = expected.documents
-    .filter(
-      (row) => plan.old.history !== "none" || row.id !== plan.old.documentId,
-    )
-    .map((row) =>
-      row.id === plan.old.documentId && sequence !== null
-        ? { ...row, retired_at: sequence }
-        : row,
-    );
-  expected.revisions = expected.revisions.filter(
-    (row) =>
-      plan.old.history === "rewindable" ||
-      row.document_id !== plan.old.documentId,
+  expected.documents = expected.documents.filter(
+    (row) => row.id !== plan.old.documentId,
   );
-  if (sequence !== null) {
-    expected.chordMeta = expected.chordMeta.map((row) =>
-      row.singleton === 1 ? { ...row, last_seq: sequence } : row,
-    );
-  }
+  expected.revisions = expected.revisions.filter(
+    (row) => row.document_id !== plan.old.documentId,
+  );
   return expected;
 }
 
@@ -1454,45 +1404,26 @@ function deleteExact(
   }
 }
 
-function applyMigration(
-  db: DatabaseSync,
-  plan: Plan,
-  sequence: number | null,
-): void {
+function applyMigration(db: DatabaseSync, plan: Plan): void {
   const oldId = plan.old.documentId;
-  if (plan.old.history === "none") {
-    const removed = db
-      .prepare("DELETE FROM chord_revisions WHERE document_id = ?")
-      .run(oldId).changes;
-    if (removed !== 2) {
-      throw new Error(
-        "expected to delete exactly two old none-history revisions",
-      );
-    }
-    deleteExact(
-      db,
-      "DELETE FROM chord_documents WHERE id = ? AND revision = 2 AND retired_at IS NULL",
-      [oldId],
-      "old none-history document",
-    );
-  } else {
-    deleteExact(
-      db,
-      "UPDATE chord_documents SET retired_at = ? WHERE id = ? AND revision = 2 AND retired_at IS NULL",
-      [sequence, oldId],
-      "old document retirement",
-    );
-    if (plan.old.history === "latest") {
-      const removed = db
-        .prepare("DELETE FROM chord_revisions WHERE document_id = ?")
-        .run(oldId).changes;
-      if (removed !== 2) {
-        throw new Error(
-          "expected to delete exactly two old latest-history revisions",
-        );
-      }
-    }
-  }
+  const oldRevision = integer(
+    plan.old.document.revision,
+    "old document revision",
+  );
+  const oldBase = exactlyOne(plan.old.revisions, "old base revision");
+  const oldBaseSeq = integer(oldBase.seq, "old base revision seq");
+  deleteExact(
+    db,
+    "DELETE FROM chord_revisions WHERE document_id = ? AND seq = ? AND kind = 'base'",
+    [oldId, oldBaseSeq],
+    "old base revision",
+  );
+  deleteExact(
+    db,
+    "DELETE FROM chord_documents WHERE id = ? AND revision = ? AND retired_at IS NULL",
+    [oldId, oldRevision],
+    "old none-history document",
+  );
   deleteExact(
     db,
     `DELETE FROM ${quote(PLACES)} WHERE thing = ? AND workspace = ? AND kind = ?`,
@@ -1511,14 +1442,6 @@ function applyMigration(
     [OLD_KIND],
     "old kind form",
   );
-  if (sequence !== null) {
-    deleteExact(
-      db,
-      "UPDATE chord_meta SET last_seq = ? WHERE singleton = 1",
-      [sequence],
-      "chord meta sequence",
-    );
-  }
 }
 
 const planDocumentIds = (plan: Plan): readonly number[] => [
@@ -1529,9 +1452,8 @@ const planDocumentIds = (plan: Plan): readonly number[] => [
 export function migrateStore(options: BackupOptions): {
   readonly history: HistoryMode;
   readonly newThing: string;
-  readonly oldDocument: "deleted" | "retired";
+  readonly oldDocument: "deleted";
   readonly oldThing: string;
-  readonly retirementSeq: number | null;
   readonly status: "evaluated-copy";
 } {
   assertOptions(options);
@@ -1563,12 +1485,11 @@ export function migrateStore(options: BackupOptions): {
         "backup does not match the reviewed source inside the migration transaction",
       );
     }
-    const sequence = retirementSequence(db, before, plan);
-    applyMigration(db, plan, sequence);
+    applyMigration(db, plan);
     const after = readReviewedSnapshot(db, options, ids);
     assertIdentityReferences(db, options, "after");
     assertIntegrity(db, "migrated copy");
-    if (!isDeepStrictEqual(after, expectedAfter(before, plan, sequence))) {
+    if (!isDeepStrictEqual(after, expectedAfter(before, plan))) {
       throw new Error(
         "migration changed the reviewed snapshot outside the fixed-row policy",
       );
@@ -1581,9 +1502,8 @@ export function migrateStore(options: BackupOptions): {
     return {
       history: plan.old.history,
       newThing: plan.new.thingId,
-      oldDocument: plan.old.history === "none" ? "deleted" : "retired",
+      oldDocument: "deleted",
       oldThing: plan.old.thingId,
-      retirementSeq: sequence,
       status: "evaluated-copy",
     };
   } catch (error) {
@@ -1624,7 +1544,7 @@ export function postflightStore(options: BackupOptions): {
   readonly history: HistoryMode;
   readonly integrity: "ok";
   readonly newThing: string;
-  readonly oldDocument: "deleted" | "retired";
+  readonly oldDocument: "deleted";
   readonly relevantOutboxRows: 0;
   readonly status: "postflight-ok";
 } {
@@ -1637,13 +1557,12 @@ export function postflightStore(options: BackupOptions): {
     requireEqualPlan(plan);
     const before = plan.reviewed;
     const ids = planDocumentIds(plan);
-    const sequence = retirementSequence(backup, before, plan);
     const after = readReviewedSnapshot(store, options, ids);
     assertIdentityReferences(store, options, "after");
     assertIntegrity(store, "postflight store");
-    if (!isDeepStrictEqual(after, expectedAfter(before, plan, sequence))) {
+    if (!isDeepStrictEqual(after, expectedAfter(before, plan))) {
       throw new Error(
-        "postflight state differs from the reviewed backup and history policy",
+        "postflight state differs from the reviewed backup and none-history policy",
       );
     }
     if (
@@ -1675,7 +1594,7 @@ export function postflightStore(options: BackupOptions): {
     }
     const oldDocument = one(
       store,
-      "SELECT retired_at FROM chord_documents WHERE id = ?",
+      "SELECT id FROM chord_documents WHERE id = ?",
       plan.old.documentId,
     );
     const oldRevisions = selectRows(
@@ -1685,26 +1604,14 @@ export function postflightStore(options: BackupOptions): {
       "WHERE document_id = ?",
       [plan.old.documentId],
     );
-    if (
-      plan.old.history === "none" &&
-      (oldDocument !== undefined || oldRevisions.length !== 0)
-    ) {
+    if (oldDocument !== undefined || oldRevisions.length !== 0) {
       throw new Error("old none-history document was not deleted");
-    }
-    if (plan.old.history !== "none") {
-      if (oldDocument?.retired_at !== sequence) {
-        throw new Error("old document retirement does not match policy");
-      }
-      const expectedRevisions = plan.old.history === "rewindable" ? 2 : 0;
-      if (oldRevisions.length !== expectedRevisions) {
-        throw new Error("old revision count does not match policy");
-      }
     }
     return {
       history: plan.old.history,
       integrity: "ok",
       newThing: options.newThing,
-      oldDocument: plan.old.history === "none" ? "deleted" : "retired",
+      oldDocument: "deleted",
       relevantOutboxRows: 0,
       status: "postflight-ok",
     };
