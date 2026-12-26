@@ -60,13 +60,21 @@ export default defineFacet((host) => {
       if (read === undefined) {
         return {};
       }
-      catalog.configure({
-        backgroundTargetTokens: read.backgroundKiB.value * TOKENS_PER_KIB,
-        blockingTargetTokens: read.blockingKiB.value * TOKENS_PER_KIB,
-      });
+      catalog.configure(
+        {
+          backgroundTargetTokens: read.backgroundKiB.value * TOKENS_PER_KIB,
+          blockingTargetTokens: read.blockingKiB.value * TOKENS_PER_KIB,
+        },
+        read.overrides.value.map((override) => ({
+          pattern: override.pattern,
+          enabled: override.enabled,
+          backgroundTargetTokens: override.backgroundKiB * TOKENS_PER_KIB,
+          blockingTargetTokens: override.blockingKiB * TOKENS_PER_KIB,
+        })),
+      );
       return {
-        again: againWhen(
-          [read.backgroundKiB, read.blockingKiB],
+        again: againWhen<unknown, unknown>(
+          [read.backgroundKiB, read.blockingKiB, read.overrides],
           (value) => value,
         ),
       };

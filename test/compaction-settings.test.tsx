@@ -15,14 +15,19 @@ import {
 import { useThing } from "@earendil-works/pi-roam/v1/web";
 import { ThingPages } from "@earendil-works/pi-roam/v1/web/kit";
 import { PreferenceSections } from "@earendil-works/pi-roam/v1/web/preferences";
-import { waitFor } from "@testing-library/dom";
+import { fireEvent, waitFor, within } from "@testing-library/dom";
 import type { ReactNode } from "react";
 
 import {
   CompactionSettingsForm,
   SETTINGS_READ,
 } from "../compaction-settings.tsx";
-import { CompactionSettingsKind } from "../contract.ts";
+import {
+  type CompactionOverride,
+  type CompactionSettings,
+  CompactionSettingsKind,
+  DEFAULT_COMPACTION_SETTINGS,
+} from "../contract.ts";
 import { piRoamContextAutocompactPlugin } from "../plugin.ts";
 import web from "../web.tsx";
 
@@ -35,17 +40,45 @@ const NO_ROUTE = {
   replace: () => {},
 };
 
-let page: PageStandIns | undefined;
-afterEach(() => page?.close(context));
+type SettingsValue = ReturnType<typeof standInValue<CompactionSettings>>;
+type ConfigureOverride = (
+  next: CompactionSettings,
+  value: SettingsValue,
+) => Promise<CompactionSettings>;
 
-/** The form with its two stand-in values and the signed-in person's ticks on the Settings thing. */
+let page: PageStandIns | undefined;
+let stored: SettingsValue | undefined;
+afterEach(async () => {
+  await page?.close(context);
+  // eslint-disable-next-line require-atomic-updates -- tests are sequential; cleanup owns this page
+  page = undefined;
+  stored = undefined;
+});
+
+function override(pattern: string, enabled = true): CompactionOverride {
+  return {
+    pattern,
+    enabled,
+    backgroundKiB: 256,
+    blockingKiB: 1024,
+  };
+}
+
+function withOverrides(
+  overrides: readonly CompactionOverride[],
+): CompactionSettings {
+  return { ...DEFAULT_COMPACTION_SETTINGS, overrides: [...overrides] };
+}
+
+/** Open the form with one live stand-in value and derived background, blocking and overrides members. */
 async function opened(
-  node: ReactNode,
-  backgroundKiB: ReturnType<typeof standInValue<number>>,
-  blockingKiB: ReturnType<typeof standInValue<number>>,
+  node: ReactNode = <Settings />,
   ticks: readonly string[] = ["read", "edit"],
-  validate?: (change: SettingsChange) => unknown,
+  initial: CompactionSettings = DEFAULT_COMPACTION_SETTINGS,
+  overrideConfigure?: ConfigureOverride,
 ): Promise<PageStandIns> {
+  const value = standInValue<CompactionSettings>(initial);
+  stored = value;
   page = await pageStandIns(
     {
       builtIns: ["things", "transcript", "mentions", "preferences"],
@@ -63,23 +96,24 @@ async function opened(
         ],
       },
       serve: [
-        standIn(CompactionSettingsKind, ({ self }) => ({
-          backgroundKiB: () => backgroundKiB.watch(self),
-          blockingKiB: () => blockingKiB.watch(self),
-          configure: async (change) => {
-            await validate?.(change);
-            if (change.backgroundKiB !== undefined) {
-              backgroundKiB.set(change.backgroundKiB);
-            }
-            if (change.blockingKiB !== undefined) {
-              blockingKiB.set(change.blockingKiB);
-            }
-            return {
-              backgroundKiB: backgroundKiB.value,
-              blockingKiB: blockingKiB.value,
-            };
-          },
-        })),
+        standIn(CompactionSettingsKind, ({ self }) => {
+          const source = value.watch(self);
+          return {
+            backgroundKiB: () =>
+              self.derive([source], ([now]) => now.backgroundKiB),
+            blockingKiB: () =>
+              self.derive([source], ([now]) => now.blockingKiB),
+            overrides: () => self.derive([source], ([now]) => now.overrides),
+            configure: async (change) => {
+              const next = change as CompactionSettings;
+              if (overrideConfigure !== undefined) {
+                return overrideConfigure(next, value);
+              }
+              value.set(next);
+              return next;
+            },
+          };
+        }),
       ],
     },
     context,
@@ -111,243 +145,514 @@ function Settings({
 
 const field = (name: "backgroundKiB" | "blockingKiB") =>
   document.querySelector<HTMLInputElement>(`[data-threshold="${name}"]`);
+const pattern = (index: number) =>
+  document.querySelector<HTMLInputElement>(
+    `[data-override-pattern='${index}']`,
+  );
+const overrideBackground = (index: number) =>
+  document.querySelector<HTMLInputElement>(
+    `[data-override-background='${index}']`,
+  );
+const overrideBlocking = (index: number) =>
+  document.querySelector<HTMLInputElement>(
+    `[data-override-blocking='${index}']`,
+  );
+const addPattern = () =>
+  document.querySelector<HTMLInputElement>("[data-add-override-pattern]");
+const addBackground = () =>
+  document.querySelector<HTMLInputElement>("[data-add-override-background]");
+const addBlocking = () =>
+  document.querySelector<HTMLInputElement>("[data-add-override-blocking]");
+const addButton = () =>
+  document.querySelector<HTMLButtonElement>("[data-add-override]")!;
+const removeButton = (index: number) =>
+  document.querySelector<HTMLButtonElement>(
+    `[data-remove-override='${index}']`,
+  )!;
+const overrideSwitch = (index: number) =>
+  document.querySelector<HTMLElement>(`[data-override-enabled='${index}']`)!;
+const rows = () => [
+  ...document.querySelectorAll<HTMLElement>("[data-override-index]"),
+];
+const writes = (on: PageStandIns) =>
+  on.log.calls.filter(({ method }) => method === "configure");
+const configures = (on: PageStandIns) =>
+  writes(on).map(({ args }) => args as CompactionSettings);
+const saved = (on: PageStandIns): CompactionSettings =>
+  configures(on).at(-1) ?? DEFAULT_COMPACTION_SETTINGS;
+const switchDisabled = (control: HTMLElement) =>
+  control.hasAttribute("data-disabled") || control.hasAttribute("disabled");
 
-type SettingsChange = {
-  readonly backgroundKiB?: number;
-  readonly blockingKiB?: number;
+const assertNoSaveCancel = (on: PageStandIns) => {
+  assert.equal(on.screen.queryByRole("button", { name: /save|cancel/i }), null);
+  assert.equal(document.querySelector("select"), null);
 };
 
-const configures = (on: PageStandIns) =>
-  on.log.calls
-    .filter(({ method }) => method === "configure")
-    .map(({ args }) => args as SettingsChange);
+const assertLocked = () => {
+  assert.equal(field("backgroundKiB")?.readOnly, true);
+  assert.equal(field("blockingKiB")?.readOnly, true);
+  assert.equal(addPattern()?.readOnly, true);
+  assert.equal(addButton().disabled, true);
+  for (const row of rows()) {
+    assert.equal(row.querySelector("input")?.readOnly, true);
+    const control = row.querySelector<HTMLElement>("[data-override-enabled]");
+    assert.ok(control);
+    assert.equal(switchDisabled(control), true);
+    assert.equal(
+      row.querySelector<HTMLButtonElement>("[data-remove-override]")?.disabled,
+      true,
+    );
+  }
+};
 
-it("shows the defaults in the thing's Settings face and writes each edited field on blur", async () => {
-  const backgroundKiB = standInValue<number>(512);
-  const blockingKiB = standInValue<number>(768);
-  const on = await opened(<Settings />, backgroundKiB, blockingKiB);
+const completed = async (on: PageStandIns, count: number) => {
+  await waitFor(() => assert.equal(writes(on).length, count));
+  await waitFor(() => assert.equal(field("backgroundKiB")?.readOnly, false));
+};
+
+it("shows defaults and writes one complete candidate on each text blur", async () => {
+  const on = await opened();
   await waitFor(() => {
     assert.equal(field("backgroundKiB")?.value, "512");
     assert.equal(field("blockingKiB")?.value, "768");
   });
+  assert.deepEqual(rows(), []);
 
   await on.user.clear(field("backgroundKiB")!);
   await on.user.type(field("backgroundKiB")!, "256");
   await on.user.tab();
-  await waitFor(() =>
-    assert.deepEqual(configures(on), [{ backgroundKiB: 256 }]),
-  );
-  assert.equal(backgroundKiB.value, 256);
-  assert.equal(blockingKiB.value, 768);
+  await completed(on, 1);
+  assert.deepEqual(configures(on), [
+    { backgroundKiB: 256, blockingKiB: 768, overrides: [] },
+  ]);
 
   await on.user.clear(field("blockingKiB")!);
   await on.user.type(field("blockingKiB")!, "1024");
   await on.user.tab();
-  await waitFor(() =>
-    assert.deepEqual(configures(on), [
-      { backgroundKiB: 256 },
-      { blockingKiB: 1024 },
-    ]),
-  );
-  assert.equal(backgroundKiB.value, 256);
-  assert.equal(blockingKiB.value, 1024);
+  await completed(on, 2);
+  assert.deepEqual(configures(on)[1], {
+    backgroundKiB: 256,
+    blockingKiB: 1024,
+    overrides: [],
+  });
   assert.deepEqual(on.errors, []);
 });
 
-it("groups the ordered fields with an accessible legend and no Save button", async () => {
+it("groups default and override field sets with the confirmed headings, icons and separators", async () => {
   const on = await opened(
     <Settings />,
-    standInValue<number>(512),
-    standInValue<number>(768),
+    ["read", "edit"],
+    withOverrides([override("first"), override("second", false)]),
   );
-  await waitFor(() => assert.equal(field("backgroundKiB")?.value, "512"));
+  await waitFor(() => assert.equal(rows().length, 2));
 
-  const group = on.screen.getByRole("group", {
-    name: "Compaction thresholds",
-  });
-  assert.equal(group.tagName, "FIELDSET");
-  const legendId = group.getAttribute("aria-labelledby");
-  assert.ok(legendId);
+  const list = on.screen.getByRole("group", { name: "Compaction thresholds" });
   assert.equal(
-    document.getElementById(legendId)?.textContent,
+    list,
+    document.querySelector("[data-compaction-thresholds-section]"),
+  );
+  assert.equal(list.tagName, "FIELDSET");
+  const listLegend = list.getAttribute("aria-labelledby");
+  assert.ok(listLegend);
+  assert.equal(
+    document.getElementById(listLegend)?.textContent,
     "Compaction thresholds",
   );
-  assert.equal(group.contains(field("backgroundKiB")), true);
-  assert.equal(group.contains(field("blockingKiB")), true);
   assert.equal(
-    group.textContent?.includes(
-      "Start background compaction above this estimated context size.",
-    ),
-    true,
+    document.querySelector("[data-compaction-title]")?.tagName,
+    "H3",
   );
   assert.equal(
-    group.textContent?.includes(
-      "Wait for compaction above this estimated context size before the next request.",
-    ),
-    true,
+    document
+      .querySelector("[data-compaction-title-icon]")
+      ?.getAttribute("aria-hidden"),
+    "true",
   );
-  assert.equal(on.screen.queryByRole("button", { name: /save/i }), null);
+
+  const defaultGroup = on.screen.getByRole("group", {
+    name: "Default thresholds",
+  });
+  assert.equal(defaultGroup.tagName, "FIELDSET");
+  assert.equal(
+    defaultGroup.querySelector("[data-default-thresholds-title]")?.tagName,
+    "H4",
+  );
+  assert.equal(defaultGroup.querySelector("hr, [role='separator']"), null);
+  assert.equal(defaultGroup.contains(field("backgroundKiB")), true);
+  assert.equal(defaultGroup.contains(field("blockingKiB")), true);
+
+  for (const [index, row] of rows().entries()) {
+    const name = `Model override ${index + 1}`;
+    assert.equal(row.tagName, "FIELDSET");
+    assert.equal(on.screen.getByRole("group", { name }), row);
+    assert.equal(row.querySelector("[data-override-title]")?.tagName, "H4");
+    assert.equal(row.querySelector("hr, [role='separator']"), null);
+    assert.equal(
+      within(row).getByRole("button", {
+        name: `Remove model override ${index + 1}`,
+      }),
+      removeButton(index),
+    );
+    assert.equal(pattern(index)?.value, index === 0 ? "first" : "second");
+    assert.equal(overrideBackground(index)?.value, "256");
+    assert.equal(overrideBlocking(index)?.value, "1024");
+    assert.ok(overrideSwitch(index));
+  }
+  const separators = [
+    ...document.querySelectorAll<HTMLElement>("[data-override-separator]"),
+  ];
+  assert.equal(separators.length, 2);
+  assert.equal(separators[0]?.nextElementSibling, rows()[0]);
+  assert.equal(separators[1]?.nextElementSibling, rows()[1]);
+
+  const add = on.screen.getByRole("group", { name: "Add model override" });
+  assert.equal(add.tagName, "FIELDSET");
+  assert.equal(add.querySelector("[data-add-override-title]")?.tagName, "H3");
+  assert.equal(
+    add
+      .querySelector("[data-add-override-title-icon]")
+      ?.getAttribute("aria-hidden"),
+    "true",
+  );
+  assert.ok(within(add).getByText(/Append an enabled override/));
+  assert.ok(within(add).getByRole("button", { name: "Add model override" }));
+  const addSeparator = document.querySelector("[data-add-override-separator]");
+  assert.equal(addSeparator?.previousElementSibling, list);
+  assert.equal(addSeparator?.nextElementSibling, add);
+  assertNoSaveCancel(on);
   assert.deepEqual(on.errors, []);
 });
 
-it("keeps a refused draft and stored values, then retries a valid value", async () => {
-  const backgroundKiB = standInValue<number>(512);
-  const blockingKiB = standInValue<number>(768);
-  const orderError =
-    "Background target must be smaller than the blocking safety threshold.";
+it("validates Add drafts, trims and appends only after a successful complete write", async () => {
+  const on = await opened();
+  await waitFor(() => assert.equal(field("backgroundKiB")?.value, "512"));
+  await on.user.click(addButton());
+  await on.screen.findByText("Model regex cannot be blank.");
+  assert.equal(writes(on).length, 0);
+  assert.equal(rows().length, 0);
+
+  await on.user.type(addPattern()!, "[[");
+  await on.user.click(addButton());
+  await on.screen.findByText("Enter a valid JavaScript regular expression.");
+  assert.equal(writes(on).length, 0);
+  assert.equal(addPattern()?.value, "[");
+
+  await on.user.clear(addPattern()!);
+  fireEvent.input(addPattern()!, { target: { value: "x".repeat(501) } });
+  await on.user.click(addButton());
+  await on.screen.findByText("Model regex must be 500 characters or fewer.");
+  assert.equal(writes(on).length, 0);
+
+  await on.user.clear(addPattern()!);
+  await on.user.type(addPattern()!, "  ^Mistral  ");
+  await on.user.clear(addBackground()!);
+  await on.user.type(addBackground()!, "128");
+  await on.user.clear(addBlocking()!);
+  await on.user.type(addBlocking()!, "512");
+  await on.user.click(addButton());
+  await completed(on, 1);
+  assert.deepEqual(saved(on), {
+    backgroundKiB: 512,
+    blockingKiB: 768,
+    overrides: [
+      {
+        pattern: "^Mistral",
+        enabled: true,
+        backgroundKiB: 128,
+        blockingKiB: 512,
+      },
+    ],
+  });
+  await waitFor(() => assert.equal(rows().length, 1));
+  assert.equal(addPattern()?.value, "");
+
+  await on.user.type(addPattern()!, "^Mistral");
+  await on.user.click(addButton());
+  await on.screen.findByText(
+    "That normalized model regex is already in the list.",
+  );
+  assert.equal(writes(on).length, 1);
+  assert.equal(rows().length, 1);
+  assert.equal(addPattern()?.value, "^Mistral");
+  assert.deepEqual(on.errors, []);
+});
+
+it("keeps invalid text drafts for retry and writes the corrected complete value", async () => {
   const on = await opened(
     <Settings />,
-    backgroundKiB,
-    blockingKiB,
     ["read", "edit"],
-    (change) => {
-      const background = change.backgroundKiB ?? backgroundKiB.value;
-      const blocking = change.blockingKiB ?? blockingKiB.value;
-      if (background >= blocking) {
-        throw new Error(orderError);
-      }
-    },
+    withOverrides([override("opus")]),
   );
-  await waitFor(() => assert.equal(field("backgroundKiB")?.value, "512"));
+  await waitFor(() => assert.equal(pattern(0)?.value, "opus"));
+  await on.user.clear(pattern(0)!);
+  await on.user.type(pattern(0)!, "[[");
+  await on.user.tab();
+  await on.screen.findByText("Enter a valid JavaScript regular expression.");
+  assert.equal(writes(on).length, 0);
+  assert.equal(pattern(0)?.value, "[");
+
+  await on.user.clear(pattern(0)!);
+  await on.user.type(pattern(0)!, "  opus|sonnet  ");
+  await on.user.tab();
+  await completed(on, 1);
+  assert.deepEqual(saved(on), withOverrides([override("opus|sonnet")]));
+  assert.equal(pattern(0)?.value, "opus|sonnet");
 
   await on.user.clear(field("backgroundKiB")!);
   await on.user.type(field("backgroundKiB")!, "768");
   await on.user.tab();
-  await on.screen.findByText(orderError);
-  assert.equal(backgroundKiB.value, 512);
-  assert.equal(blockingKiB.value, 768);
+  await on.screen.findByText(
+    "Background target must be smaller than the blocking safety threshold.",
+  );
+  assert.equal(writes(on).length, 1);
   assert.equal(field("backgroundKiB")?.value, "768");
-  assert.equal(field("backgroundKiB")?.readOnly, false);
-
   await on.user.clear(field("backgroundKiB")!);
   await on.user.type(field("backgroundKiB")!, "256");
   await on.user.tab();
-  await waitFor(() => assert.equal(backgroundKiB.value, 256));
-  await waitFor(() => assert.equal(on.screen.queryByText(orderError), null));
-  assert.equal(blockingKiB.value, 768);
-  assert.deepEqual(configures(on), [
-    { backgroundKiB: 768 },
-    { backgroundKiB: 256 },
-  ]);
+  await completed(on, 2);
+  assert.equal(saved(on).backgroundKiB, 256);
   assert.deepEqual(on.errors, []);
 });
 
-it("writes nothing on a focus and blur alone and follows an outside update", async () => {
-  const backgroundKiB = standInValue<number>(512);
-  const blockingKiB = standInValue<number>(768);
-  const on = await opened(<Settings />, backgroundKiB, blockingKiB);
-  await waitFor(() => assert.equal(field("backgroundKiB")?.value, "512"));
-
-  await on.user.click(field("backgroundKiB")!);
-  await on.user.tab();
-  assert.deepEqual(configures(on), []);
-  backgroundKiB.set(384);
-  await waitFor(() => assert.equal(field("backgroundKiB")?.value, "384"));
-  assert.deepEqual(on.errors, []);
-});
-
-it("prevents duplicate same-field writes while the other field saves independently", async () => {
-  const backgroundKiB = standInValue<number>(512);
-  const blockingKiB = standInValue<number>(768);
-  const pending = Promise.withResolvers<null>();
+it("commits switches immediately and includes unblurred edits in Add and Remove writes", async () => {
   const on = await opened(
     <Settings />,
-    backgroundKiB,
-    blockingKiB,
     ["read", "edit"],
-    async (change) => {
-      if (change.backgroundKiB !== undefined) {
-        await pending.promise;
+    withOverrides([override("opus")]),
+  );
+  await waitFor(() => assert.equal(pattern(0)?.value, "opus"));
+  await on.user.clear(field("backgroundKiB")!);
+  await on.user.type(field("backgroundKiB")!, "384");
+  await on.user.click(overrideSwitch(0));
+  await completed(on, 1);
+  assert.deepEqual(saved(on), {
+    backgroundKiB: 384,
+    blockingKiB: 768,
+    overrides: [{ ...override("opus"), enabled: false }],
+  });
+
+  await on.user.type(addPattern()!, "new");
+  await on.user.clear(addBackground()!);
+  await on.user.type(addBackground()!, "384");
+  await on.user.clear(addBlocking()!);
+  await on.user.type(addBlocking()!, "1024");
+  await on.user.clear(field("blockingKiB")!);
+  await on.user.type(field("blockingKiB")!, "1024");
+  await on.user.click(addButton());
+  await completed(on, 2);
+  assert.deepEqual(saved(on), {
+    backgroundKiB: 384,
+    blockingKiB: 1024,
+    overrides: [
+      { ...override("opus"), enabled: false },
+      { pattern: "new", enabled: true, backgroundKiB: 384, blockingKiB: 1024 },
+    ],
+  });
+
+  await on.user.clear(field("backgroundKiB")!);
+  await on.user.type(field("backgroundKiB")!, "256");
+  await on.user.click(removeButton(0));
+  await completed(on, 3);
+  assert.deepEqual(saved(on), {
+    backgroundKiB: 256,
+    blockingKiB: 1024,
+    overrides: [
+      { pattern: "new", enabled: true, backgroundKiB: 384, blockingKiB: 1024 },
+    ],
+  });
+  assert.equal(rows().length, 1);
+  assert.deepEqual(on.errors, []);
+});
+
+it("keeps a failed text draft for retry", async () => {
+  let fail = true;
+  const on = await opened(
+    <Settings />,
+    ["read", "edit"],
+    DEFAULT_COMPACTION_SETTINGS,
+    async (next, value) => {
+      if (fail) {
+        fail = false;
+        throw new Error("refused");
       }
+      value.set(next);
+      return next;
     },
   );
   await waitFor(() => assert.equal(field("backgroundKiB")?.value, "512"));
-
   await on.user.clear(field("backgroundKiB")!);
   await on.user.type(field("backgroundKiB")!, "256");
   await on.user.tab();
-  await waitFor(() => assert.equal(field("backgroundKiB")?.readOnly, true));
-  assert.equal(field("blockingKiB")?.readOnly, false);
-
-  await on.user.type(field("backgroundKiB")!, "1024");
-  await on.user.tab();
-  assert.deepEqual(configures(on), [{ backgroundKiB: 256 }]);
-  assert.equal(field("backgroundKiB")?.value, "256");
-
-  await on.user.clear(field("blockingKiB")!);
-  await on.user.type(field("blockingKiB")!, "1024");
-  await on.user.tab();
-  await waitFor(() =>
-    assert.deepEqual(configures(on), [
-      { backgroundKiB: 256 },
-      { blockingKiB: 1024 },
-    ]),
-  );
-  assert.equal(backgroundKiB.value, 512);
-  assert.equal(blockingKiB.value, 1024);
-  assert.equal(field("backgroundKiB")?.readOnly, true);
-
-  pending.resolve(null);
+  await on.screen.findByText("refused");
   await waitFor(() => assert.equal(field("backgroundKiB")?.readOnly, false));
-  assert.equal(backgroundKiB.value, 256);
-  assert.equal(blockingKiB.value, 1024);
   assert.equal(field("backgroundKiB")?.value, "256");
+  assert.equal(stored!.value.backgroundKiB, 512);
+  assert.equal(writes(on).length, 1);
+
+  await on.user.click(field("backgroundKiB")!);
+  await on.user.tab();
+  await completed(on, 2);
+  assert.equal(saved(on).backgroundKiB, 256);
+  assert.equal(stored!.value.backgroundKiB, 256);
   assert.deepEqual(on.errors, []);
 });
 
-it("shows labelled values without inputs when Edit is not granted", async () => {
+it("locks every control during pending writes and does not optimistically Remove", async () => {
+  const gate = Promise.withResolvers<null>();
+  let first = true;
   const on = await opened(
     <Settings />,
-    standInValue<number>(512),
-    standInValue<number>(768),
-    ["read"],
+    ["read", "edit"],
+    withOverrides([override("opus")]),
+    async (next, value) => {
+      if (first) {
+        first = false;
+        await gate.promise;
+        throw new Error("refused");
+      }
+      value.set(next);
+      return next;
+    },
   );
-  await on.screen.findByText("Background compaction target (KiB)");
-  await on.screen.findByText("Blocking safety threshold (KiB)");
-  await on.screen.findByText("512 KiB");
-  await on.screen.findByText("768 KiB");
-  assert.equal(field("backgroundKiB"), null);
-  assert.equal(field("blockingKiB"), null);
-  assert.deepEqual(configures(on), []);
+  await waitFor(() => assert.equal(rows().length, 1));
+  await on.user.click(removeButton(0));
+  await waitFor(() => assert.equal(writes(on).length, 1));
+  await waitFor(() => assert.equal(removeButton(0).disabled, true));
+  assertLocked();
+  assert.equal(rows().length, 1);
+
+  gate.resolve(null);
+  await on.screen.findByText("refused");
+  await waitFor(() => assert.equal(removeButton(0).disabled, false));
+  assert.equal(rows().length, 1);
+  await on.user.click(removeButton(0));
+  await completed(on, 2);
+  await waitFor(() => assert.equal(rows().length, 0));
   assert.deepEqual(on.errors, []);
 });
 
-it("shows labelled values without inputs when the part is read-only", async () => {
+it("does not optimistically Add or reset its draft on failure, then retries", async () => {
+  const gate = Promise.withResolvers<null>();
+  let first = true;
   const on = await opened(
-    <Settings readOnly />,
-    standInValue<number>(512),
-    standInValue<number>(768),
+    <Settings />,
+    ["read", "edit"],
+    DEFAULT_COMPACTION_SETTINGS,
+    async (next, value) => {
+      if (first) {
+        first = false;
+        await gate.promise;
+        throw new Error("refused");
+      }
+      value.set(next);
+      return next;
+    },
   );
-  await on.screen.findByText("Background compaction target (KiB)");
-  await on.screen.findByText("Blocking safety threshold (KiB)");
-  await on.screen.findByText("512 KiB");
-  await on.screen.findByText("768 KiB");
-  assert.equal(field("backgroundKiB"), null);
-  assert.equal(field("blockingKiB"), null);
-  assert.deepEqual(configures(on), []);
+  await waitFor(() => assert.ok(addPattern()));
+  await on.user.type(addPattern()!, "opus");
+  await on.user.click(addButton());
+  await waitFor(() => assert.equal(writes(on).length, 1));
+  await waitFor(() => assert.equal(addPattern()?.readOnly, true));
+  assert.equal(rows().length, 0);
+  assertLocked();
+
+  gate.resolve(null);
+  await on.screen.findByText("refused");
+  await waitFor(() => assert.equal(addPattern()?.readOnly, false));
+  assert.equal(rows().length, 0);
+  assert.equal(addPattern()?.value, "opus");
+  await on.user.click(addButton());
+  await completed(on, 2);
+  await waitFor(() => assert.equal(rows().length, 1));
+  assert.equal(addPattern()?.value, "");
   assert.deepEqual(on.errors, []);
 });
 
-it("shows labelled values without inputs when a config file keeps the thing", async () => {
+it("follows outside updates when clean and isolates a dirty complete draft", async () => {
+  const on = await opened();
+  await waitFor(() => assert.equal(field("backgroundKiB")?.value, "512"));
+  stored!.set(withOverrides([override("outside")]));
+  await waitFor(() => assert.equal(pattern(0)?.value, "outside"));
+  assert.equal(writes(on).length, 0);
+
+  await on.user.clear(field("backgroundKiB")!);
+  await on.user.type(field("backgroundKiB")!, "384");
+  stored!.set({
+    backgroundKiB: 128,
+    blockingKiB: 2048,
+    overrides: [override("other")],
+  });
+  await on.user.tab();
+  await completed(on, 1);
+  assert.deepEqual(saved(on), {
+    backgroundKiB: 384,
+    blockingKiB: 768,
+    overrides: [override("outside")],
+  });
+  assert.deepEqual(on.errors, []);
+});
+
+it("enforces the 100-entry limit in logic as well as the Add button state", async () => {
+  const on = await opened(
+    <Settings />,
+    ["read", "edit"],
+    withOverrides(
+      Array.from({ length: 100 }, (_, index) => override(`^model-${index}$`)),
+    ),
+  );
+  await waitFor(() => assert.equal(rows().length, 100));
+  await on.user.type(addPattern()!, "new");
+  assert.equal(addButton().disabled, true);
+  fireEvent.submit(document.querySelector("[data-add-override-form]")!);
+  await on.screen.findByText(
+    "The model override list cannot exceed 100 entries.",
+  );
+  assert.equal(writes(on).length, 0);
+  assert.equal(rows().length, 100);
+});
+
+it("is inert and writes nothing when Edit is not granted", async () => {
+  const on = await opened(<Settings />, ["read"]);
+  await on.screen.findByText(
+    "Read-only here. Edit at the Pi-root Settings thing.",
+  );
+  assert.equal(
+    document.querySelector("[data-compaction-settings]")?.hasAttribute("inert"),
+    true,
+  );
+  assertLocked();
+  assertNoSaveCancel(on);
+  assert.equal(writes(on).length, 0);
+});
+
+it("is inert for a read-only embedding", async () => {
+  const on = await opened(<Settings readOnly />);
+  await on.screen.findByText(
+    "Read-only here. Edit at the Pi-root Settings thing.",
+  );
+  assert.equal(
+    document.querySelector("[data-compaction-settings]")?.hasAttribute("inert"),
+    true,
+  );
+  assertLocked();
+  assert.equal(writes(on).length, 0);
+});
+
+it("is inert for a config-kept Settings row even with Edit granted", async () => {
   const kept: KeptFrom = {
     keeper: piRoamContextAutocompactPlugin.name,
     layer: "pi",
     file: "pi.json",
   };
-  const on = await opened(
-    <Settings kept={kept} />,
-    standInValue<number>(512),
-    standInValue<number>(768),
-    ["read", "edit"],
+  const on = await opened(<Settings kept={kept} />);
+  await on.screen.findByText(/These thresholds come from configuration/);
+  assert.equal(on.screen.queryByText(/Edit at the Pi-root/), null);
+  assert.equal(
+    document.querySelector("[data-compaction-settings]")?.hasAttribute("inert"),
+    true,
   );
-  await on.screen.findByText("Background compaction target (KiB)");
-  await on.screen.findByText("Blocking safety threshold (KiB)");
-  await on.screen.findByText("512 KiB");
-  await on.screen.findByText("768 KiB");
-  assert.equal(field("backgroundKiB"), null);
-  assert.equal(field("blockingKiB"), null);
-  assert.deepEqual(configures(on), []);
-  assert.deepEqual(on.errors, []);
+  assertLocked();
+  assert.equal(writes(on).length, 0);
 });
 
 it("registers the Settings part on the thing page", () => {

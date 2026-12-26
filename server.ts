@@ -1,4 +1,4 @@
-// The seeded compaction Settings kind on the server: one atomically written pair of KiB values per Pi.
+// The seeded compaction Settings kind on the server: one atomically validated and written value per Pi.
 import {
   contribute,
   type Ctx,
@@ -15,34 +15,30 @@ import {
 } from "@earendil-works/pi-roam/v1/server";
 
 import {
+  CompactionSettings,
+  type CompactionSettingsChange,
   CompactionSettingsKind,
-  CompactionThresholds,
+  compactionSettingsProblem,
+  DEFAULT_COMPACTION_SETTINGS,
+  migrateCompactionSettings,
+  normalizeCompactionSettings,
   SETTINGS_NAME,
 } from "./contract.ts";
 import { messages } from "./messages.ts";
 import { piRoamContextAutocompactPlugin } from "./plugin.ts";
-import {
-  BACKGROUND_TARGET_TOKENS,
-  BLOCKING_TARGET_TOKENS,
-  TOKENS_PER_KIB,
-} from "./policy.ts";
 
 const PREVIOUS_SETTINGS_NAME = "Compaction thresholds";
 
 type ServerCtx = Ctx<PiRoamPrincipal>;
 
-const DEFAULT_SETTINGS: CompactionThresholds = {
-  backgroundKiB: BACKGROUND_TARGET_TOKENS / TOKENS_PER_KIB,
-  blockingKiB: BLOCKING_TARGET_TOKENS / TOKENS_PER_KIB,
-};
-
 const ThresholdsValue = piRoamContextAutocompactPlugin.thingValue(
   CompactionSettingsKind,
   "thresholds",
   {
-    version: 1,
-    schema: CompactionThresholds,
-    empty: DEFAULT_SETTINGS,
+    version: 2,
+    schema: CompactionSettings,
+    empty: DEFAULT_COMPACTION_SETTINGS,
+    migrate: migrateCompactionSettings,
   },
 );
 
@@ -70,25 +66,62 @@ export async function renameSettingsThing(ctx: ServerCtx): Promise<boolean> {
   return true;
 }
 
-function checked(
-  backgroundKiB: number,
-  blockingKiB: number,
-): CompactionThresholds {
-  if (backgroundKiB >= blockingKiB) {
-    throw invalid(
-      "args",
-      "andornaut.context-autocompact: background must be smaller than blocking",
-      {
-        message: messages.message("thresholdOrder"),
-      },
-    );
+function problemDetail(problem: string): string {
+  switch (problem) {
+    case "thresholdOrder":
+      return "andornaut.context-autocompact: background must be smaller than blocking";
+    case "blankPattern":
+      return "andornaut.context-autocompact: model pattern cannot be blank";
+    case "patternTooLong":
+      return "andornaut.context-autocompact: model pattern is too long";
+    case "invalidPattern":
+      return "andornaut.context-autocompact: invalid model regular expression";
+    case "duplicatePattern":
+      return "andornaut.context-autocompact: duplicate model pattern";
+    case "tooManyOverrides":
+      return "andornaut.context-autocompact: too many model overrides";
+    case "thresholdBounds":
+      return "andornaut.context-autocompact: threshold outside its bounds";
+    default:
+      return "andornaut.context-autocompact: invalid compaction settings";
   }
-  return { backgroundKiB, blockingKiB };
+}
+
+/** Complete a candidate against the current value, then validate and normalize it as one write. */
+function checked(
+  now: CompactionSettings,
+  change: CompactionSettingsChange,
+): CompactionSettings {
+  const candidate = normalizeCompactionSettings({
+    backgroundKiB: change.backgroundKiB ?? now.backgroundKiB,
+    blockingKiB: change.blockingKiB ?? now.blockingKiB,
+    overrides: change.overrides ?? now.overrides,
+  });
+  const problem = compactionSettingsProblem(candidate);
+  if (problem !== undefined) {
+    throw invalid("args", problemDetail(problem), {
+      message: messages.message(problem),
+    });
+  }
+  return candidate;
 }
 
 export default defineFacet((host) => {
   thingServer(host, CompactionSettingsKind, {
     values: [ThresholdsValue],
+    accepts: {
+      1: {
+        methods: {
+          configure: {
+            args: (old) => old,
+            result: (current) => ({
+              backgroundKiB: current.backgroundKiB,
+              blockingKiB: current.blockingKiB,
+            }),
+          },
+        },
+      },
+    },
     implement: ({ self, thing }) => {
       const value = ThresholdsValue.at(self, thing);
       const stored = value.value;
@@ -96,13 +129,13 @@ export default defineFacet((host) => {
         backgroundKiB: () =>
           self.derive([stored], ([now]) => now.backgroundKiB),
         blockingKiB: () => self.derive([stored], ([now]) => now.blockingKiB),
+        overrides: () => self.derive([stored], ([now]) => now.overrides),
         configure: async (change, ctx) => {
-          let written = { ...DEFAULT_SETTINGS };
+          let written = normalizeCompactionSettings(
+            DEFAULT_COMPACTION_SETTINGS,
+          );
           await value.update((now) => {
-            written = checked(
-              change.backgroundKiB ?? now.backgroundKiB,
-              change.blockingKiB ?? now.blockingKiB,
-            );
+            written = checked(now, change);
             return written;
           }, ctx);
           return written;
@@ -112,10 +145,7 @@ export default defineFacet((host) => {
     making: async ({ input, thing }, ctx) => {
       await ThresholdsValue.start(
         thing,
-        checked(
-          input.backgroundKiB ?? DEFAULT_SETTINGS.backgroundKiB,
-          input.blockingKiB ?? DEFAULT_SETTINGS.blockingKiB,
-        ),
+        checked(DEFAULT_COMPACTION_SETTINGS, input),
         ctx,
       );
     },

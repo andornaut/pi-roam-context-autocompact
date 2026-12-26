@@ -19,11 +19,26 @@ import {
 } from "./policy.ts";
 
 /** The runtime model fields the catalog needs. Provider is Pi Roam's provider-thing id, not a catalog provider type. */
-type CatalogModel = Pick<Model<Api>, "id" | "provider" | "contextWindow">;
+type CatalogModel = Pick<
+  Model<Api>,
+  "id" | "name" | "provider" | "contextWindow"
+>;
 
-/** Stores provider identity separately so failed reads retain exact entries without parsing `provider/modelId` keys. */
+/** One model override in the token unit used by the policy. */
+export type CatalogOverride = PolicyThresholds & {
+  readonly pattern: string;
+  readonly enabled: boolean;
+};
+
+type CompiledOverride = PolicyThresholds & {
+  readonly regex: RegExp;
+};
+
+/** Stores provider and model identity separately so failed reads retain exact entries without parsing keys. */
 type CatalogEntry = {
   readonly provider: string;
+  readonly id: string;
+  readonly name: string;
   readonly contextWindow: number;
 };
 
@@ -35,6 +50,7 @@ export class CompactionCatalog {
   #windows: ReadonlyMap<string, CatalogEntry> = new Map();
   #overrides: Readonly<Record<string, CompactionPolicy>> = {};
   #thresholds: PolicyThresholds = DEFAULT_THRESHOLDS;
+  #rules: readonly CompiledOverride[] = [];
 
   /** Harness-wide defaults for models not learned yet, with live per-model overrides. */
   readonly settings: CompactionSettings;
@@ -57,15 +73,23 @@ export class CompactionCatalog {
     return this.#overrides;
   }
 
-  /** Changes the targets and recomputes existing overrides. Returns whether the targets changed. */
-  configure(thresholds: PolicyThresholds): boolean {
+  /** Changes the default targets and ordered rules, compiling rules once and recomputing existing overrides. */
+  configure(
+    thresholds: PolicyThresholds,
+    overrides: readonly CatalogOverride[] = [],
+  ): boolean {
+    if (!validThresholds(thresholds)) {
+      return false;
+    }
+    const rules = compileOverrides(overrides);
     if (
-      !validThresholds(thresholds) ||
-      sameThresholds(this.#thresholds, thresholds)
+      sameThresholds(this.#thresholds, thresholds) &&
+      sameRules(this.#rules, rules)
     ) {
       return false;
     }
     this.#thresholds = thresholds;
+    this.#rules = rules;
     this.#overrides = this.#overridesFor(this.#windows);
     return true;
   }
@@ -98,6 +122,8 @@ export class CompactionCatalog {
       }
       windows.set(`${model.provider}/${model.id}`, {
         provider: model.provider,
+        id: model.id,
+        name: model.name ?? "",
         contextWindow: window,
       });
     }
@@ -115,13 +141,46 @@ export class CompactionCatalog {
   ): Readonly<Record<string, CompactionPolicy>> {
     const overrides: [string, CompactionPolicy][] = [];
     for (const [key, entry] of windows) {
-      const policy = policyForContext(entry.contextWindow, this.#thresholds);
+      const rule = this.#rules.find(
+        (candidate) =>
+          candidate.regex.test(entry.id) || candidate.regex.test(entry.name),
+      );
+      const policy = policyForContext(
+        entry.contextWindow,
+        rule ?? this.#thresholds,
+      );
       if (policy !== undefined) {
         overrides.push([key, policy]);
       }
     }
     return Object.fromEntries(overrides);
   }
+}
+
+/** Compile enabled, valid rules in list order. A malformed stored rule skips only itself. */
+function compileOverrides(
+  overrides: readonly CatalogOverride[],
+): readonly CompiledOverride[] {
+  const rules: CompiledOverride[] = [];
+  for (const override of overrides) {
+    if (!override.enabled || !validThresholds(override)) {
+      continue;
+    }
+    const source = override.pattern.trim();
+    if (source.length === 0) {
+      continue;
+    }
+    try {
+      rules.push({
+        backgroundTargetTokens: override.backgroundTargetTokens,
+        blockingTargetTokens: override.blockingTargetTokens,
+        regex: new RegExp(source, "i"),
+      });
+    } catch {
+      // A malformed stored pattern must not break the catalog or hide every model.
+    }
+  }
+  return rules;
 }
 
 function sameWindows(
@@ -136,6 +195,8 @@ function sameWindows(
     if (
       other === undefined ||
       other.provider !== entry.provider ||
+      other.id !== entry.id ||
+      other.name !== entry.name ||
       other.contextWindow !== entry.contextWindow
     ) {
       return false;
@@ -151,5 +212,23 @@ function sameThresholds(
   return (
     before.backgroundTargetTokens === after.backgroundTargetTokens &&
     before.blockingTargetTokens === after.blockingTargetTokens
+  );
+}
+
+function sameRules(
+  before: readonly CompiledOverride[],
+  after: readonly CompiledOverride[],
+): boolean {
+  return (
+    before.length === after.length &&
+    before.every((rule, index) => {
+      const other = after[index];
+      return (
+        other !== undefined &&
+        rule.regex.source === other.regex.source &&
+        rule.regex.flags === other.regex.flags &&
+        sameThresholds(rule, other)
+      );
+    })
   );
 }

@@ -75,6 +75,7 @@ function apiWithLargeModel(): HookApi {
             {
               provider: "provider-thing-id",
               id: "model",
+              name: "Model display",
               contextWindow: LARGE_WINDOW,
             },
           ],
@@ -207,6 +208,14 @@ it("recomputes existing overrides when a Settings value changes", async () => {
 
   const backgroundKiB = watchable(512);
   const blockingKiB = watchable(768);
+  const overrides = watchable<
+    {
+      readonly pattern: string;
+      readonly enabled: boolean;
+      readonly backgroundKiB: number;
+      readonly blockingKiB: number;
+    }[]
+  >([]);
   const held = {
     thing: ids.thing("settings", CompactionSettingsKind),
     ref: {
@@ -214,14 +223,22 @@ it("recomputes existing overrides when a Settings value changes", async () => {
       name: watchable("Context autocompact"),
       backgroundKiB,
       blockingKiB,
+      overrides,
     },
     granted: new Set(["read"]),
   } as unknown as HeldThing;
   const objects = {} as SessionObjects;
   const part = settingsPart(contributions);
-  const given = part([held], objects);
+  let given = part([held], objects);
+  let stop = () => {};
+  function refresh() {
+    stop();
+    given = part([held], objects);
+    assert.ok(given.again);
+    stop = given.again(refresh);
+  }
   assert.ok(given.again);
-  const stop = given.again(() => part([held], objects));
+  stop = given.again(refresh);
   await new Promise((resolve) => {
     setTimeout(resolve, 0);
   });
@@ -235,6 +252,34 @@ it("recomputes existing overrides when a Settings value changes", async () => {
     compaction.modelOverrides?.["provider-thing-id/model"]?.backgroundTokens,
     524_288,
   );
+  await new Promise((resolve) => {
+    setTimeout(resolve, 0);
+  });
+
+  overrides.set([
+    {
+      pattern: "model display",
+      enabled: true,
+      backgroundKiB: 128,
+      blockingKiB: 512,
+    },
+  ]);
+  assert.equal(
+    compaction.modelOverrides?.["provider-thing-id/model"]?.reserveTokens,
+    524_288,
+  );
+  assert.equal(
+    compaction.modelOverrides?.["provider-thing-id/model"]?.backgroundTokens,
+    393_216,
+  );
+  await new Promise((resolve) => {
+    setTimeout(resolve, 0);
+  });
+  overrides.set([]);
+  assert.equal(
+    compaction.modelOverrides?.["provider-thing-id/model"]?.reserveTokens,
+    262_144,
+  );
   stop();
 });
 
@@ -246,6 +291,7 @@ it("preserves failed provider reads and clears entries after empty or missing pr
   const model = {
     provider: providerId,
     id: "model",
+    name: "Model display",
     contextWindow: LARGE_WINDOW,
   };
   let readModels = () => [model];

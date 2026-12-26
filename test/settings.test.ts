@@ -9,6 +9,7 @@ import {
   type PiRoamPrincipal,
   ThingsList,
   until,
+  withTicks,
 } from "@earendil-works/pi-roam/v1";
 import { OneThing } from "@earendil-works/pi-roam/v1/server";
 import {
@@ -17,7 +18,10 @@ import {
   within,
 } from "@earendil-works/pi-roam/v1/testing";
 
-import { CompactionSettingsKind } from "../contract.ts";
+import {
+  CompactionSettingsKind,
+  CompactionSettingsKindV1,
+} from "../contract.ts";
 import { piRoamContextAutocompactPlugin } from "../plugin.ts";
 import server, { renameSettingsThing } from "../server.ts";
 
@@ -145,6 +149,7 @@ it("defaults to 512 and 768 KiB and configures either field atomically", async (
   await k.holding(ann, k.pi, settings, async (ref, ctx) => {
     assert.equal(ref.backgroundKiB!.value, 512);
     assert.equal(ref.blockingKiB!.value, 768);
+    assert.deepEqual(ref.overrides!.value, []);
 
     await ref.configure!({ backgroundKiB: 256 }, ctx);
     assert.equal(ref.backgroundKiB!.value, 256);
@@ -232,6 +237,176 @@ it("keeps both fields when different holders configure them concurrently", async
   await k.holding(ann, k.pi, settings, async (ref) => {
     assert.equal(ref.backgroundKiB!.value, 256);
     assert.equal(ref.blockingKiB!.value, 1024);
+  });
+});
+
+it("writes a complete normalized candidate and rejects invalid replacements atomically", async () => {
+  assert.ok(k);
+  const ann = await k.person("Ann");
+  const settings = await k.thingIn(k.pi, "Context autocompact");
+  await k.role(k.pi, settings, { kind: "person", person: ann.person }, "admin");
+  await k.holding(ann, k.pi, settings, async (ref, ctx) => {
+    const next = {
+      backgroundKiB: 256,
+      blockingKiB: 1024,
+      overrides: [
+        {
+          pattern: "  ^Mistral  ",
+          enabled: true,
+          backgroundKiB: 128,
+          blockingKiB: 512,
+        },
+      ],
+    };
+    assert.deepEqual(await ref.configure!(next, ctx), {
+      backgroundKiB: 256,
+      blockingKiB: 1024,
+      overrides: [
+        {
+          pattern: "^Mistral",
+          enabled: true,
+          backgroundKiB: 128,
+          blockingKiB: 512,
+        },
+      ],
+    });
+    assert.deepEqual(ref.overrides!.value, [
+      {
+        pattern: "^Mistral",
+        enabled: true,
+        backgroundKiB: 128,
+        blockingKiB: 512,
+      },
+    ]);
+
+    const before = ref.overrides!.value;
+    await Promise.all(
+      [
+        [{ pattern: " ", enabled: true, backgroundKiB: 128, blockingKiB: 512 }],
+        [
+          {
+            pattern: "[[",
+            enabled: true,
+            backgroundKiB: 128,
+            blockingKiB: 512,
+          },
+        ],
+        [
+          {
+            pattern: " same ",
+            enabled: true,
+            backgroundKiB: 128,
+            blockingKiB: 512,
+          },
+          {
+            pattern: "same",
+            enabled: false,
+            backgroundKiB: 128,
+            blockingKiB: 512,
+          },
+        ],
+        [
+          {
+            pattern: "valid",
+            enabled: true,
+            backgroundKiB: 512,
+            blockingKiB: 128,
+          },
+        ],
+        [
+          {
+            pattern: "x".repeat(501),
+            enabled: true,
+            backgroundKiB: 128,
+            blockingKiB: 512,
+          },
+        ],
+      ].map((overrides) => assert.rejects(ref.configure!({ overrides }, ctx))),
+    );
+    assert.deepEqual(ref.overrides!.value, before);
+    assert.equal(ref.backgroundKiB!.value, 256);
+    assert.equal(ref.blockingKiB!.value, 1024);
+  });
+});
+
+it("validates the complete candidate when making a Settings thing", async () => {
+  assert.ok(k);
+  await assert.rejects(
+    k.thingIn(k.pi, "Invalid settings", {
+      overrides: [
+        { pattern: " ", enabled: true, backgroundKiB: 256, blockingKiB: 512 },
+      ],
+    }),
+  );
+  const settings = await k.thingIn(k.pi, "Made settings", {
+    backgroundKiB: 256,
+    blockingKiB: 1024,
+    overrides: [
+      {
+        pattern: " model ",
+        enabled: true,
+        backgroundKiB: 128,
+        blockingKiB: 512,
+      },
+    ],
+  });
+  const ann = await k.person("Ann");
+  await k.role(k.pi, settings, { kind: "person", person: ann.person }, "admin");
+  await k.holding(ann, k.pi, settings, async (ref) => {
+    assert.equal(ref.backgroundKiB!.value, 256);
+    assert.equal(ref.blockingKiB!.value, 1024);
+    assert.deepEqual(ref.overrides!.value, [
+      { pattern: "model", enabled: true, backgroundKiB: 128, blockingKiB: 512 },
+    ]);
+  });
+});
+
+it("accepts a version 1 holder without resetting current values or overrides", async () => {
+  assert.ok(k);
+  const ann = await k.person("Ann");
+  const settings = await k.thingIn(k.pi, "Context autocompact");
+  await k.role(k.pi, settings, { kind: "person", person: ann.person }, "admin");
+  await k.holding(ann, k.pi, settings, async (ref, ctx) => {
+    await ref.configure!(
+      {
+        backgroundKiB: 256,
+        blockingKiB: 1024,
+        overrides: [
+          {
+            pattern: "model",
+            enabled: true,
+            backgroundKiB: 128,
+            blockingKiB: 512,
+          },
+        ],
+      },
+      ctx,
+    );
+  });
+
+  await k.host.root(
+    async (ctx) => {
+      const old = await ctx.get(CompactionSettingsKindV1.contract, {
+        workspace: k!.pi,
+        thing: settings,
+      });
+      const edit = withTicks(old, "edit");
+      assert.ok(edit);
+      assert.deepEqual(await edit.configure({ blockingKiB: 2048 }, ctx), {
+        backgroundKiB: 256,
+        blockingKiB: 2048,
+      });
+    },
+    context,
+    { principal: ann },
+  );
+
+  await k.holding(ann, k.pi, settings, async (ref) => {
+    assert.equal(ref.backgroundKiB!.value, 256);
+    assert.equal(ref.blockingKiB!.value, 2048);
+    assert.deepEqual(ref.overrides!.value, [
+      { pattern: "model", enabled: true, backgroundKiB: 128, blockingKiB: 512 },
+    ]);
   });
 });
 

@@ -7,8 +7,9 @@ Pi Roam plugin that compacts long conversations in the background, with limits s
 
 ## Features
 
-- Learns each runtime model's provider-thing id, model id and context window from Durable's existing generation and compaction hooks.
+- Learns each runtime model's provider-thing id, model id, display name and context window from Durable's existing generation and compaction hooks.
 - Contributes live per-model overrides through `HarnessSettings` (`pi.harness.settings`), applying the policy across sessions without per-conversation setup.
+- Supports ordered, case-insensitive model-regex threshold overrides with first-match-wins precedence and a default-pair fallback.
 - Starts background compaction at a background target and keeps a later blocking threshold as a safety net.
 - Scales answer reserve and recent verbatim context for smaller windows.
 - Leaves invalid or tiny context windows to Durable's defaults.
@@ -57,12 +58,18 @@ This is a Pi Roam plugin. `pi install` does not load it into the `pi` CLI.
 
 ## Configuration
 
-Open the seeded **Context autocompact** thing's **Settings** face in **Things** to edit two integer values in KiB (1 KiB = 1,024 tokens):
+Open the seeded **Context autocompact** thing's **Settings** face in **Things**. Values are integer KiB (1 KiB = 1,024 tokens), from 1 through 1,048,576 KiB.
+
+**Default thresholds** contains the permanent pair used when no override matches:
 
 - **Background compaction target**, default **512 KiB**.
 - **Blocking safety threshold**, default **768 KiB**. This is a safety threshold, not a second background schedule: Durable waits for compaction before the next request above it.
 
-Each field saves on blur. The background target must be smaller than the blocking threshold; the server validates every update and writes the pair atomically. Values range from 1 through 1,048,576 KiB. Workers follow changes live and recompute overrides for models they have already learned, without per-session setup or a restart.
+**Model override** entries add an ordered list of up to 100 rules. Each rule has a model regex, its own background and blocking pair, and an enable switch. Patterns are trimmed, case-insensitive JavaScript regexes tested against both the model id and display name. The **first matching enabled rule in list order wins**. If none matches, the default pair applies. List order is therefore significant. There is no provider field or provider regex.
+
+Text fields commit on blur; switches, **Add model override** and **Remove** commit immediately. Every action validates and atomically replaces the complete candidate, including other unblurred edits. Blank, invalid, overlong and duplicate normalized patterns are rejected, as are threshold pairs whose background is not smaller than blocking. Invalid or failed drafts remain available for retry. Pending writes lock all controls, and Add and Remove are not applied optimistically. There are no **Save** or **Cancel** buttons and no reordering controls.
+
+Version 1 stored pairs migrate to the same default pair with an empty override list, so existing values are preserved. Workers follow changes live and recompute policies for models they have already learned, without per-session setup or a restart. Invalid patterns already in stored data skip only their own rule.
 
 These are advisory estimates, not a hard context-size cap. Provider token counts and Pi's estimates can differ.
 
@@ -72,7 +79,7 @@ The plugin works in every session without any action.
 
 ## Privacy and safety
 
-The plugin reads only runtime model metadata and its two numeric threshold settings: provider-thing id, model id, context window, background KiB and blocking KiB. It reads no credentials or message content, makes no external network requests, and persists no transcript or model catalog. Learned model metadata stays in worker memory. It owns one seeded **Context autocompact** thing whose server value stores only the two KiB numbers.
+The plugin reads only runtime model metadata and its compaction settings: provider-thing id, model id, display name, context window, the default KiB pair and ordered model overrides. It reads no credentials or message content, makes no external network requests, and persists no transcript or model catalog. Learned model metadata stays in worker memory. It owns one seeded **Context autocompact** thing whose server value stores the default pair and override rules, not the learned catalog.
 
 Durable performs compaction and its summarization request. That request counts toward model usage.
 
