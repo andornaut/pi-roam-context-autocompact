@@ -879,6 +879,31 @@ it("follows outside updates when clean and isolates a dirty complete draft", asy
   assert.deepEqual(on.errors, []);
 });
 
+it("uses current row state immediately for same-length outside replacements", async () => {
+  const on = await opened(
+    <EmbeddedSettings />,
+    ["read", "edit"],
+    withOverrides([override("opus")]),
+    undefined,
+    readyCatalog([
+      providerRow("provider-one", "Personal One", "Provider One", [
+        modelInfo("opus", "Opus One"),
+        modelInfo("mistral", "Mistral Five"),
+      ]),
+    ]),
+  );
+  await waitFor(() =>
+    assert.equal(previewSummary(0)?.textContent, "1 match, 1 applied"),
+  );
+
+  stored!.set(withOverrides([{ ...override("mistral"), enabled: false }]));
+  await waitFor(() => assert.equal(pattern(0)?.value, "mistral"));
+  assert.equal(preview(0).dataset.matchState, "disabled");
+  assert.equal(previewSummary(0)?.textContent, "Disabled, would match 1 model");
+  assert.equal(writes(on).length, 0);
+  assert.deepEqual(on.errors, []);
+});
+
 it("enforces the 100-entry limit in logic as well as the Add button state", async () => {
   const on = await opened(
     <EmbeddedSettings />,
@@ -1062,7 +1087,7 @@ it("debounces live draft previews without writes and refreshes on blur before th
   fireEvent.input(pattern(0)!, { target: { value: "friendly" } });
   assert.equal(preview(0).dataset.matchState, "updating");
   assert.equal(writes(on).length, 0);
-  fireEvent.blur(pattern(0)!);
+  fireEvent.focusOut(pattern(0)!);
   await waitFor(() =>
     assert.equal(previewSummary(0)?.textContent, "1 match, 1 applied"),
   );
@@ -1202,7 +1227,7 @@ it("caps a long match list at ten and preserves existing blur commits", async ()
   fireEvent.input(pattern(0)!, { target: { value: "^model" } });
   await waitFor(() => assert.equal(preview(0).dataset.matchState, "ready"));
   assert.equal(writes(on).length, 0);
-  fireEvent.blur(pattern(0)!, { relatedTarget: showAllButton(0) });
+  fireEvent.focusOut(pattern(0)!, { relatedTarget: showAllButton(0) });
   await completed(on, 1);
   assert.equal(saved(on).overrides[0]?.pattern, "^model");
   assert.equal(writes(on).length, 1);

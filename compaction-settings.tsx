@@ -172,32 +172,63 @@ function keyedOverrides(entries: readonly DraftOverride[]) {
 /** Settle pattern edits briefly, while enable, threshold and row-structure changes stay immediate. */
 function usePreviewOverrides(overrides: readonly DraftOverride[]) {
   const patternKey = JSON.stringify(overrides.map(({ pattern }) => pattern));
-  const latest = useRef(overrides);
+  const structureKey = JSON.stringify(
+    overrides.map(({ enabled, backgroundKiB, blockingKiB }) => ({
+      enabled,
+      backgroundKiB,
+      blockingKiB,
+    })),
+  );
+  const latest = useRef({ patternKey, structureKey, overrides });
   useEffect(() => {
-    latest.current = overrides;
-  }, [overrides]);
+    latest.current = { patternKey, structureKey, overrides };
+  }, [patternKey, structureKey, overrides]);
   const [settled, setSettled] = useState(() => ({
-    key: patternKey,
-    length: overrides.length,
-    overrides,
+    patternKey,
+    structureKey,
+    patterns: overrides.map(({ pattern }) => pattern),
   }));
   useEffect(() => {
-    const timer = setTimeout(() => {
-      const current = latest.current;
-      setSettled({
-        key: patternKey,
-        length: current.length,
-        overrides: current,
-      });
-    }, PREVIEW_DEBOUNCE_MS);
+    if (
+      settled.patternKey === patternKey &&
+      settled.structureKey === structureKey
+    ) {
+      return;
+    }
+    const structureChanged = settled.structureKey !== structureKey;
+    const timer = setTimeout(
+      () => {
+        const current = latest.current;
+        setSettled({
+          patternKey: current.patternKey,
+          structureKey: current.structureKey,
+          patterns: current.overrides.map(({ pattern }) => pattern),
+        });
+      },
+      structureChanged ? 0 : PREVIEW_DEBOUNCE_MS,
+    );
     return () => clearTimeout(timer);
-  }, [patternKey]);
+  }, [patternKey, structureKey, settled]);
   const settling =
-    settled.key !== patternKey && settled.length === overrides.length;
+    settled.patternKey !== patternKey && settled.structureKey === structureKey;
+  const preview = useMemo(
+    () =>
+      settling
+        ? overrides.map((override, index) => ({
+            ...override,
+            pattern: settled.patterns[index] ?? override.pattern,
+          }))
+        : overrides,
+    [overrides, settled.patterns, settling],
+  );
   return {
-    overrides: settling ? settled.overrides : overrides,
+    overrides: preview,
     refresh: () =>
-      setSettled({ key: patternKey, length: overrides.length, overrides }),
+      setSettled({
+        patternKey,
+        structureKey,
+        patterns: overrides.map(({ pattern }) => pattern),
+      }),
     settling,
   };
 }
