@@ -27,6 +27,7 @@ import {
   useSessionModels,
 } from "@earendil-works/pi-roam/v1/web/providers";
 import {
+  type FocusEvent,
   Fragment,
   useEffect,
   useId,
@@ -89,7 +90,7 @@ type Edit = Access<typeof CompactionSettingsKind.contract, "edit"> | undefined;
 
 const FULL_WIDTH = { width: "100%" } as const;
 const PREVIEW_DEBOUNCE_MS = 200;
-const PREVIEW_LIST_LIMIT = 5;
+const PREVIEW_LIST_LIMIT = 10;
 
 function draftOf(settings: CompactionSettings): Draft {
   return {
@@ -219,7 +220,7 @@ function TextField({
   readonly description: string;
   readonly inputMode?: "numeric" | "text";
   readonly label: string;
-  readonly onBlur: () => void;
+  readonly onBlur: (event: FocusEvent<HTMLInputElement>) => void;
   readonly onChange: (value: string) => void;
   readonly placeholder?: string;
   readonly readOnly: boolean;
@@ -296,17 +297,17 @@ function EnableSwitch({
 /** A read-only match preview for one existing override, using the current settled draft list. */
 function OverrideMatchPreview({
   catalog,
+  catalogEmpty,
   index,
   locked,
   matches,
-  overrides,
   settling,
 }: {
   readonly catalog: SessionModelsHold;
+  readonly catalogEmpty: boolean;
   readonly index: number;
   readonly locked: boolean;
   readonly matches: OverrideMatches<OfferedModel>;
-  readonly overrides: readonly DraftOverride[];
   readonly settling: boolean;
 }) {
   const { t } = useMessages(messages);
@@ -315,12 +316,12 @@ function OverrideMatchPreview({
   let note: string | undefined;
   let state: string = matches.kind;
   if (settling) {
-    note = t("matchUpdating");
+    note = t("matchLoading");
     state = "updating";
   } else if (matches.kind === "blank") {
     note = t("matchBlank");
   } else if (matches.kind === "invalid-pattern") {
-    note = t("matchInvalidPattern");
+    note = t("invalidPattern");
   } else if (catalog.kind === "loading") {
     note = t("matchLoading");
     state = catalog.kind;
@@ -328,7 +329,7 @@ function OverrideMatchPreview({
     note = t("matchUnavailable", catalog.why);
     state = catalog.kind;
   } else if (catalog.kind === "failed") {
-    note = t("matchFailed", catalog.error);
+    note = t("matchUnavailable", catalog.error);
     state = catalog.kind;
   }
   if (note !== undefined) {
@@ -337,6 +338,7 @@ function OverrideMatchPreview({
         aria-live="polite"
         data-match-state={state}
         data-override-match-preview={index}
+        data-preview-control=""
         inert={locked}
       >
         <RowNote>{note}</RowNote>
@@ -344,12 +346,10 @@ function OverrideMatchPreview({
     );
   }
 
-  let problem: string | undefined;
-  if (matches.kind === "invalid-thresholds") {
-    problem = t("matchInvalidThresholds");
-  } else if (matches.kind === "disabled") {
-    problem = t("matchDisabled");
-  }
+  const problem =
+    matches.kind === "invalid-thresholds"
+      ? t("matchInvalidThresholds")
+      : undefined;
   const shadowed = new Map(
     matches.shadowed.map(
       ({ earlierOverride, model }) => [model, earlierOverride] as const,
@@ -361,81 +361,77 @@ function OverrideMatchPreview({
     : matches.raw.slice(0, PREVIEW_LIST_LIMIT);
   const counts =
     matches.kind === "disabled"
-      ? t("matchWouldMatchCounts", matches.raw.length)
+      ? t("matchDisabledCounts", matches.raw.length)
       : t("matchCounts", matches.raw.length, matches.applied.length);
   return (
     <div
       data-match-state={matches.kind}
       data-override-match-preview={index}
+      data-preview-control=""
       inert={locked}
     >
       {problem === undefined ? null : <RowNote>{problem}</RowNote>}
-      {matches.raw.length === 0 ? (
-        <>
-          <RowNote>{counts}</RowNote>
-          <RowNote>{t("matchNoMatches")}</RowNote>
-        </>
-      ) : (
-        <details data-match-details="">
-          <summary aria-live="polite" data-match-summary="">
-            {counts}
-          </summary>
-          <ul aria-label={t("matchListLabel")} data-match-list="" id={listId}>
-            {visible.map((model) => {
-              const earlier = shadowed.get(model);
-              let status: string;
-              if (earlier !== undefined) {
-                status = t(
-                  "matchShadowedBy",
-                  earlier + 1,
-                  overrides[earlier]?.pattern.trim() ?? "",
+      <details data-match-details="">
+        <summary aria-live="polite" data-match-summary="">
+          {counts}
+        </summary>
+        {matches.raw.length === 0 ? (
+          <RowNote>
+            {catalogEmpty ? t("matchEmptyCatalog") : t("matchNoMatches")}
+          </RowNote>
+        ) : (
+          <>
+            <ul aria-label={t("matchListLabel")} data-match-list="" id={listId}>
+              {visible.map((model) => {
+                const earlier = shadowed.get(model);
+                let status: string | undefined;
+                if (earlier !== undefined) {
+                  status = t("matchShadowedBy", earlier + 1);
+                } else if (matches.kind === "ready" && applied.has(model)) {
+                  status = t("matchApplied");
+                }
+                return (
+                  <li
+                    data-match-model={model.id}
+                    data-match-model-status={status}
+                    key={`${model.provider}/${model.id}`}
+                  >
+                    <span data-match-model-name>{model.name}</span>
+                    {" | "}
+                    <code data-match-model-id>{model.id}</code>
+                    {" | "}
+                    <span data-match-provider-name>{model.providerName}</span>
+                    {model.accountName === model.providerName ? null : (
+                      <>
+                        {" | "}
+                        <span data-match-provider-account>
+                          {t("matchProviderAccount", model.accountName)}
+                        </span>
+                      </>
+                    )}
+                    {status === undefined ? null : <div>{status}</div>}
+                  </li>
                 );
-              } else if (matches.kind === "disabled") {
-                status = t("matchWouldMatch");
-              } else if (applied.has(model)) {
-                status = t("matchApplied");
-              } else {
-                status = t("matchNotApplied");
-              }
-              return (
-                <li
-                  data-match-model={model.id}
-                  data-match-model-status={status}
-                  key={`${model.provider}/${model.id}`}
-                >
-                  <span data-match-model-name>{model.name}</span>
-                  {" | "}
-                  <code data-match-model-id>{model.id}</code>
-                  {" | "}
-                  <span data-match-provider-name>{model.providerName}</span>
-                  {model.accountName === model.providerName ? null : (
-                    <>
-                      {" | "}
-                      <span data-match-provider-account>
-                        {t("matchProviderAccount", model.accountName)}
-                      </span>
-                    </>
-                  )}
-                  <div>{status}</div>
-                </li>
-              );
-            })}
-          </ul>
-          {matches.raw.length > PREVIEW_LIST_LIMIT ? (
-            <Button
-              type="button"
-              aria-controls={listId}
-              aria-expanded={showAll}
-              data-show-all-matches={index}
-              disabled={locked}
-              hierarchy="tertiary"
-              onClick={() => setShowAll((current) => !current)}
-            >
-              {showAll ? t("matchShowFewer") : t("matchShowAll")}
-            </Button>
-          ) : null}
-        </details>
-      )}
+              })}
+            </ul>
+            {matches.raw.length > PREVIEW_LIST_LIMIT ? (
+              <Button
+                type="button"
+                aria-controls={listId}
+                aria-expanded={showAll}
+                data-show-all-matches={index}
+                disabled={locked}
+                hierarchy="tertiary"
+                onClick={() => setShowAll((current) => !current)}
+              >
+                {showAll
+                  ? t("matchShowFewer")
+                  : t("matchShowAll", matches.raw.length)}
+              </Button>
+            ) : null}
+          </>
+        )}
+      </details>
     </div>
   );
 }
@@ -443,6 +439,7 @@ function OverrideMatchPreview({
 /** One complete override field set, with its Remove control below the fields. */
 function OverrideFieldset({
   catalog,
+  catalogEmpty,
   entry,
   index,
   locked,
@@ -454,22 +451,21 @@ function OverrideFieldset({
   onPattern,
   onPreviewRefresh,
   onRemove,
-  previewOverrides,
   previewSettling,
 }: {
   readonly catalog: SessionModelsHold;
+  readonly catalogEmpty: boolean;
   readonly entry: DraftOverride;
   readonly index: number;
   readonly locked: boolean;
   readonly matches: OverrideMatches<OfferedModel>;
   readonly onBackground: (value: string) => void;
   readonly onBlocking: (value: string) => void;
-  readonly onBlur: () => void;
+  readonly onBlur: (event: FocusEvent<HTMLInputElement>) => void;
   readonly onEnabled: (checked: boolean) => void;
   readonly onPattern: (value: string) => void;
   readonly onPreviewRefresh: () => void;
   readonly onRemove: () => void;
-  readonly previewOverrides: readonly DraftOverride[];
   readonly previewSettling: boolean;
 }) {
   const { t } = useMessages(messages);
@@ -494,22 +490,14 @@ function OverrideFieldset({
           data={{ "data-override-pattern": index }}
           description={t("modelRegexDescription")}
           label={t("modelRegexLabel")}
-          onBlur={() => {
+          onBlur={(event) => {
             onPreviewRefresh();
-            onBlur();
+            onBlur(event);
           }}
           onChange={onPattern}
           placeholder={t("modelRegexPlaceholder")}
           readOnly={locked}
           value={entry.pattern}
-        />
-        <OverrideMatchPreview
-          catalog={catalog}
-          index={index}
-          locked={locked}
-          matches={matches}
-          overrides={previewOverrides}
-          settling={previewSettling}
         />
         <TextField
           data={{ "data-override-background": index }}
@@ -530,6 +518,14 @@ function OverrideFieldset({
           onChange={onBlocking}
           readOnly={locked}
           value={entry.blockingKiB}
+        />
+        <OverrideMatchPreview
+          catalog={catalog}
+          catalogEmpty={catalogEmpty}
+          index={index}
+          locked={locked}
+          matches={matches}
+          settling={previewSettling}
         />
         <EnableSwitch
           checked={entry.enabled}
@@ -695,7 +691,15 @@ export function CompactionSettingsForm({
       },
       editedDraft,
     );
-  const commitOnBlur = () => {
+  const commitOnBlur = (event?: FocusEvent<HTMLInputElement>) => {
+    const target = event?.relatedTarget;
+    if (
+      target instanceof Element &&
+      target.closest("[data-preview-control]") !== null
+    ) {
+      pointerActionRef.current = false;
+      return;
+    }
     if (pointerActionRef.current) {
       pointerActionRef.current = false;
       return;
@@ -719,7 +723,9 @@ export function CompactionSettingsForm({
         const target = event.target;
         pointerActionRef.current =
           target instanceof Element &&
-          target.closest("[data-commit-immediately]") !== null;
+          target.closest(
+            "[data-commit-immediately], [data-preview-control]",
+          ) !== null;
       }}
       onPointerUpCapture={() => {
         pointerActionRef.current = false;
@@ -778,6 +784,7 @@ export function CompactionSettingsForm({
               <Separator data-override-separator="" />
               <OverrideFieldset
                 catalog={catalog}
+                catalogEmpty={models.length === 0}
                 entry={entry}
                 index={index}
                 locked={locked}
@@ -795,7 +802,6 @@ export function CompactionSettingsForm({
                 onPattern={(pattern) => update(index, { ...entry, pattern })}
                 onPreviewRefresh={refreshPreview}
                 onRemove={() => removeAt(index)}
-                previewOverrides={previewOverrides}
                 previewSettling={previewSettling}
               />
             </Fragment>

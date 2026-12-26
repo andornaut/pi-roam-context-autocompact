@@ -507,6 +507,20 @@ it("groups default and override field sets with the confirmed headings, icons an
         Node.DOCUMENT_POSITION_FOLLOWING,
       Node.DOCUMENT_POSITION_FOLLOWING,
     );
+    const matchPreview = row.querySelector<HTMLElement>(
+      "[data-override-match-preview]",
+    );
+    assert.ok(matchPreview);
+    assert.equal(
+      overrideBlocking(index)!.compareDocumentPosition(matchPreview) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+      Node.DOCUMENT_POSITION_FOLLOWING,
+    );
+    assert.equal(
+      matchPreview.compareDocumentPosition(enableRow) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+      Node.DOCUMENT_POSITION_FOLLOWING,
+    );
     const help = within(row).getByText(
       "Disabled entries stay in the list but are not applied.",
     );
@@ -941,9 +955,9 @@ it("previews raw and applied matches with model, provider and shadowing details"
     ]),
   );
   await waitFor(() => {
-    assert.equal(previewSummary(0)?.textContent, "Raw matches: 1; applied: 1.");
-    assert.equal(previewSummary(1)?.textContent, "Raw matches: 1; applied: 1.");
-    assert.equal(previewSummary(2)?.textContent, "Raw matches: 2; applied: 0.");
+    assert.equal(previewSummary(0)?.textContent, "1 match, 1 applied");
+    assert.equal(previewSummary(1)?.textContent, "1 match, 1 applied");
+    assert.equal(previewSummary(2)?.textContent, "2 matches, 0 applied");
   });
   on.screen.getByText(
     "Match previews use the unfiltered catalog of models offered to new sessions.",
@@ -974,14 +988,8 @@ it("previews raw and applied matches with model, provider and shadowing details"
   const byName = previewItems(2).find(
     (item) => item.getAttribute("data-match-model") === "other",
   );
-  assert.match(
-    byId?.textContent ?? "",
-    /Shadowed by model override 1 \(\^mistral-5\$\)/,
-  );
-  assert.match(
-    byName?.textContent ?? "",
-    /Shadowed by model override 2 \(\^friendly name\$\)/,
-  );
+  assert.match(byId?.textContent ?? "", /Shadowed by model override 1/);
+  assert.match(byName?.textContent ?? "", /Shadowed by model override 2/);
   assert.doesNotMatch(preview(2).textContent ?? "", /Mistral tiny/);
   assert.equal(writes(on).length, 0);
   assert.deepEqual(on.errors, []);
@@ -1002,12 +1010,15 @@ it("shows would-match models and zero applied for a disabled override", async ()
   await waitFor(() =>
     assert.equal(
       previewSummary(0)?.textContent,
-      "Would-match models: 1; applied: 0.",
+      "Disabled, would match 1 model",
     ),
   );
   assert.equal(preview(0).dataset.matchState, "disabled");
   await expandPreview(on, 0);
-  assert.match(previewItems(0)[0]?.textContent ?? "", /Would match if enabled/);
+  assert.equal(
+    previewItems(0)[0]?.getAttribute("data-match-model-status"),
+    null,
+  );
   assert.equal(overrideSwitch(0).getAttribute("aria-checked"), "false");
   assert.equal(writes(on).length, 0);
   assert.deepEqual(on.errors, []);
@@ -1028,20 +1039,24 @@ it("debounces live draft previews without writes and refreshes on blur before th
     ]),
   );
   await waitFor(() =>
-    assert.equal(previewSummary(0)?.textContent, "Raw matches: 1; applied: 1."),
+    assert.equal(previewSummary(0)?.textContent, "1 match, 1 applied"),
   );
 
   fireEvent.input(pattern(0)!, { target: { value: "mistral|friendly" } });
   assert.equal(preview(0).dataset.matchState, "updating");
   await waitFor(() =>
-    assert.equal(previewSummary(0)?.textContent, "Raw matches: 2; applied: 2."),
+    assert.equal(previewSummary(0)?.textContent, "2 matches, 2 applied"),
   );
+  assert.equal(writes(on).length, 0);
+
+  await on.user.click(pattern(0)!);
+  await on.user.click(previewSummary(0)!);
   assert.equal(writes(on).length, 0);
 
   fireEvent.input(pattern(0)!, { target: { value: "friendly" } });
   assert.equal(preview(0).dataset.matchState, "updating");
   fireEvent.blur(pattern(0)!);
-  assert.equal(previewSummary(0)?.textContent, "Raw matches: 1; applied: 1.");
+  assert.equal(previewSummary(0)?.textContent, "1 match, 1 applied");
   await completed(on, 1);
   assert.equal(saved(on).overrides[0]?.pattern, "friendly");
   assert.deepEqual(on.errors, []);
@@ -1060,23 +1075,43 @@ it("shows blank and invalid pattern drafts without writing", async () => {
     assert.equal(preview(1).dataset.matchState, "invalid-pattern");
   });
   on.screen.getByText("Enter a model regex to preview matches.");
-  on.screen.getByText(
-    "Enter a valid JavaScript regular expression to preview matches.",
-  );
+  on.screen.getByText("Enter a valid JavaScript regular expression.");
   assert.equal(writes(on).length, 0);
   assert.deepEqual(on.errors, []);
 });
 
-it("shows a clear zero-match state", async () => {
+it("shows zero counts and an empty match panel", async () => {
+  const on = await opened(
+    <EmbeddedSettings />,
+    ["read", "edit"],
+    withOverrides([override("missing")]),
+    undefined,
+    readyCatalog([
+      providerRow("provider-one", "Personal One", "Provider One", [
+        modelInfo("model", "Model"),
+      ]),
+    ]),
+  );
+  await waitFor(() =>
+    assert.equal(previewSummary(0)?.textContent, "0 matches, 0 applied"),
+  );
+  await expandPreview(on, 0);
+  on.screen.getByText("No models offered to new sessions match this pattern.");
+  assert.equal(writes(on).length, 0);
+  assert.deepEqual(on.errors, []);
+});
+
+it("distinguishes an empty catalog from a pattern with no matches", async () => {
   const on = await opened(
     <EmbeddedSettings />,
     ["read", "edit"],
     withOverrides([override("missing")]),
   );
   await waitFor(() =>
-    assert.match(preview(0).textContent ?? "", /Raw matches: 0; applied: 0/),
+    assert.equal(previewSummary(0)?.textContent, "0 matches, 0 applied"),
   );
-  on.screen.getByText("No models offered to new sessions match this regex.");
+  await expandPreview(on, 0);
+  on.screen.getByText("No models are offered to new sessions.");
   assert.equal(writes(on).length, 0);
   assert.deepEqual(on.errors, []);
 });
@@ -1089,7 +1124,7 @@ it("shows a loading catalog state", async () => {
     undefined,
     { kind: "loading" },
   );
-  await on.screen.findByText("Loading models offered to new sessions...");
+  await on.screen.findByText("Checking model matches...");
   assert.equal(preview(0).dataset.matchState, "loading");
   assert.equal(writes(on).length, 0);
   assert.deepEqual(on.errors, []);
@@ -1103,7 +1138,9 @@ it("shows an unavailable catalog state", async () => {
     undefined,
     { kind: "unavailable" },
   );
-  await on.screen.findByText(/Models offered to new sessions are unavailable:/);
+  await on.screen.findByText(
+    "Model matches are unavailable. The models here aren't given to you.",
+  );
   assert.equal(preview(0).dataset.matchState, "unavailable");
   assert.equal(writes(on).length, 0);
   assert.deepEqual(on.errors, []);
@@ -1117,15 +1154,13 @@ it("shows a failed catalog state", async () => {
     undefined,
     { kind: "failed", error: "catalog refused" },
   );
-  await on.screen.findByText(
-    "Could not load models offered to new sessions: catalog refused",
-  );
+  await on.screen.findByText("Model matches are unavailable. catalog refused");
   assert.equal(preview(0).dataset.matchState, "failed");
   assert.equal(writes(on).length, 0);
   assert.deepEqual(on.errors, []);
 });
 
-it("caps a long match list and provides Show all and Show fewer", async () => {
+it("caps a long match list at ten and expands without committing drafts", async () => {
   const on = await opened(
     <EmbeddedSettings />,
     ["read", "edit"],
@@ -1136,27 +1171,32 @@ it("caps a long match list and provides Show all and Show fewer", async () => {
         "provider-one",
         "Personal One",
         "Provider One",
-        Array.from({ length: 7 }, (_, index) =>
+        Array.from({ length: 11 }, (_, index) =>
           modelInfo(`model-${index}`, `Model ${index}`),
         ),
       ),
     ]),
   );
   await waitFor(() =>
-    assert.equal(previewSummary(0)?.textContent, "Raw matches: 7; applied: 7."),
+    assert.equal(previewSummary(0)?.textContent, "11 matches, 11 applied"),
   );
   await expandPreview(on, 0);
-  assert.equal(previewItems(0).length, 5);
-  assert.equal(showAllButton(0).textContent, "Show all");
+  assert.equal(previewItems(0).length, 10);
+  assert.equal(showAllButton(0).textContent, "Show all 11 models");
 
+  fireEvent.input(pattern(0)!, { target: { value: "^model" } });
+  await waitFor(() => assert.equal(preview(0).dataset.matchState, "ready"));
+  await expandPreview(on, 0);
+  await on.user.click(pattern(0)!);
   await on.user.click(showAllButton(0));
-  assert.equal(previewItems(0).length, 7);
+  assert.equal(previewItems(0).length, 11);
   assert.equal(showAllButton(0).textContent, "Show fewer");
   assert.equal(showAllButton(0).getAttribute("aria-expanded"), "true");
+  assert.equal(writes(on).length, 0);
 
   await on.user.click(showAllButton(0));
-  assert.equal(previewItems(0).length, 5);
-  assert.equal(showAllButton(0).textContent, "Show all");
+  assert.equal(previewItems(0).length, 10);
+  assert.equal(showAllButton(0).textContent, "Show all 11 models");
   assert.equal(showAllButton(0).getAttribute("aria-expanded"), "false");
   assert.equal(writes(on).length, 0);
   assert.deepEqual(on.errors, []);
@@ -1173,18 +1213,19 @@ it("renders match counts read-only and keeps expansion controls locked", async (
         "provider-one",
         "Personal One",
         "Provider One",
-        Array.from({ length: 6 }, (_, index) =>
+        Array.from({ length: 11 }, (_, index) =>
           modelInfo(`model-${index}`, `Model ${index}`),
         ),
       ),
     ]),
   );
   await waitFor(() =>
-    assert.equal(previewSummary(0)?.textContent, "Raw matches: 6; applied: 6."),
+    assert.equal(previewSummary(0)?.textContent, "11 matches, 11 applied"),
   );
   assertLocked();
   assert.equal(preview(0).hasAttribute("inert"), true);
   assert.equal(showAllButton(0).disabled, true);
+  assert.equal(showAllButton(0).textContent, "Show all 11 models");
   assertNoSaveCancel(on);
   assert.equal(writes(on).length, 0);
   assert.deepEqual(on.errors, []);

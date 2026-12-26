@@ -31,32 +31,24 @@ export const messages = piRoamContextAutocompactPlugin.messages({
     modelRegexPlaceholder: "^mistral[- ]5\\b",
     matchCatalogScope:
       "Match previews use the unfiltered catalog of models offered to new sessions.",
-    matchUpdating: "Updating match preview...",
-    matchLoading: "Loading models offered to new sessions...",
-    matchUnavailable: (why: string) =>
-      `Models offered to new sessions are unavailable: ${why}`,
-    matchFailed: (error: string) =>
-      `Could not load models offered to new sessions: ${error}`,
+    matchLoading: "Checking model matches...",
+    matchUnavailable: (reason: string) =>
+      `Model matches are unavailable. ${reason}`,
     matchBlank: "Enter a model regex to preview matches.",
-    matchInvalidPattern:
-      "Enter a valid JavaScript regular expression to preview matches.",
     matchInvalidThresholds:
       "Enter a valid background and blocking pair to preview applied models.",
     matchCounts: (raw: number, applied: number) =>
-      `Raw matches: ${raw}; applied: ${applied}.`,
-    matchWouldMatchCounts: (raw: number) =>
-      `Would-match models: ${raw}; applied: 0.`,
-    matchDisabled:
-      "This entry is disabled, so none of these models are applied.",
-    matchNoMatches: "No models offered to new sessions match this regex.",
+      `${raw} ${raw === 1 ? "match" : "matches"}, ${applied} applied`,
+    matchDisabledCounts: (raw: number) =>
+      `Disabled, would match ${raw} ${raw === 1 ? "model" : "models"}`,
+    matchNoMatches: "No models offered to new sessions match this pattern.",
+    matchEmptyCatalog: "No models are offered to new sessions.",
     matchListLabel: "Matching models",
-    matchShowAll: "Show all",
+    matchShowAll: (count: number) =>
+      `Show all ${count} ${count === 1 ? "model" : "models"}`,
     matchShowFewer: "Show fewer",
     matchApplied: "Applied",
-    matchWouldMatch: "Would match if enabled",
-    matchNotApplied: "Not applied",
-    matchShadowedBy: (index: number, pattern: string) =>
-      `Shadowed by model override ${index} (${pattern})`,
+    matchShadowedBy: (index: number) => `Shadowed by model override ${index}`,
     matchProviderAccount: (name: string) => `Account: ${name}`,
     enabledLabel: "Enabled",
     enabledHelp: "Disabled entries stay in the list but are not applied.",
