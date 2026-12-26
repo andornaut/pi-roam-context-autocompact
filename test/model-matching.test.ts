@@ -252,10 +252,7 @@ it("classifies grouped rows and ignores shadowing for inactive rules", () => {
       { state: "not-applied", total: 1 },
     ],
   );
-  assert.equal(
-    grouped.providers[0]?.states[1]?.rows[0]?.earlierOverride,
-    3,
-  );
+  assert.equal(grouped.providers[0]?.states[1]?.rows[0]?.earlierOverride, 3);
   assert.equal(grouped.providers[0]?.states[2]?.rows[0]?.model, leftover);
 
   for (const kind of ["disabled", "invalid-thresholds"] as const) {

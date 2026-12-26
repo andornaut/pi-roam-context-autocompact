@@ -484,14 +484,14 @@ function OverrideMatchPreview({
                                 {" | "}
                                 <code data-match-model-id>{row.model.id}</code>
                                 {row.state === "shadowed" &&
-                                  row.earlierOverride !== undefined ? (
-                                    <div data-match-shadow-detail="">
-                                      {t(
-                                        "matchShadowedBy",
-                                        row.earlierOverride + 1,
-                                      )}
-                                    </div>
-                                  ) : null}
+                                row.earlierOverride !== undefined ? (
+                                  <div data-match-shadow-detail="">
+                                    {t(
+                                      "matchShadowedBy",
+                                      row.earlierOverride + 1,
+                                    )}
+                                  </div>
+                                ) : null}
                               </li>
                             ))}
                           </ul>

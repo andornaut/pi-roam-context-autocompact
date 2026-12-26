@@ -339,9 +339,7 @@ const stateGroups = (root: HTMLElement) => [
   ...root.querySelectorAll<HTMLElement>("[data-match-state-group]"),
 ];
 const stateHeaders = (index: number) => [
-  ...preview(index).querySelectorAll<HTMLElement>(
-    "[data-match-state-header]",
-  ),
+  ...preview(index).querySelectorAll<HTMLElement>("[data-match-state-header]"),
 ];
 const showAllButton = (index: number) =>
   preview(index).querySelector<HTMLButtonElement>("[data-show-all-matches]")!;
@@ -1023,10 +1021,7 @@ it("groups previews by sorted provider and state with labelled headers", async (
   const container = previewContainer(1);
   assert.ok(container);
   assert.ok(container.id);
-  assert.equal(
-    previewSummary(1)?.getAttribute("aria-controls"),
-    container.id,
-  );
+  assert.equal(previewSummary(1)?.getAttribute("aria-controls"), container.id);
   const groups = providerGroups(1);
   assert.deepEqual(
     groups.map(
@@ -1090,10 +1085,7 @@ it("groups previews by sorted provider and state with labelled headers", async (
   const shadowedRow = [
     ...alphaAccount.querySelectorAll<HTMLElement>("[data-match-model]"),
   ].find((item) => item.getAttribute("data-match-model") === "a-model");
-  assert.match(
-    shadowedRow?.textContent ?? "",
-    /Shadowed by model override 1/,
-  );
+  assert.match(shadowedRow?.textContent ?? "", /Shadowed by model override 1/);
   for (const item of previewItems(1)) {
     assert.equal(item.querySelector("[data-match-provider-name]"), null);
     assert.equal(item.querySelector("[data-match-provider-account]"), null);
@@ -1113,10 +1105,7 @@ it("groups previews by sorted provider and state with labelled headers", async (
   }
   for (const header of stateHeaders(2)) {
     assert.equal(header.textContent, "Not applied (2)");
-    assert.equal(
-      header.style.color,
-      "var(--semantic-color-text-secondary)",
-    );
+    assert.equal(header.style.color, "var(--semantic-color-text-secondary)");
     assert.equal(header.style.fontWeight, "700");
   }
   for (const item of previewItems(2)) {
@@ -1191,10 +1180,7 @@ it("classifies invalid-threshold matches as Not applied without shadow detail", 
     "[data-match-state-header='not-applied']",
   );
   assert.equal(header?.textContent, "Not applied (1)");
-  assert.equal(
-    header?.style.color,
-    "var(--semantic-color-text-secondary)",
-  );
+  assert.equal(header?.style.color, "var(--semantic-color-text-secondary)");
   assert.equal(
     previewItems(1)[0]?.getAttribute("data-match-model-status"),
     "not-applied",
