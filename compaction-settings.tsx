@@ -422,21 +422,18 @@ function OverrideMatchPreview({
           </RowNote>
         ) : (
           <>
-            <div
+            <fieldset
               aria-label={t("matchListLabel")}
               data-match-list=""
               id={listId}
-              role="group"
+              style={{ border: 0, margin: 0, minWidth: 0, padding: 0 }}
             >
               {grouped.providers.map((provider, providerIndex) => {
-                const providerHeaderId = listId + "-provider-" + providerIndex;
+                const providerHeaderId = `${listId}-provider-${providerIndex}`;
                 const providerLabel =
-                  provider.providerName +
-                  (provider.accountName === provider.providerName
-                    ? ""
-                    : " (" +
-                      t("matchProviderAccount", provider.accountName) +
-                      ")");
+                  provider.accountName === provider.providerName
+                    ? provider.providerName
+                    : `${provider.providerName} (${t("matchProviderAccount", provider.accountName)})`;
                 return (
                   <section
                     aria-labelledby={providerHeaderId}
@@ -449,8 +446,7 @@ function OverrideMatchPreview({
                       {providerLabel}
                     </div>
                     {provider.states.map((stateGroup) => {
-                      const stateHeaderId =
-                        providerHeaderId + "-" + stateGroup.state;
+                      const stateHeaderId = `${providerHeaderId}-${stateGroup.state}`;
                       const label = stateLabels[stateGroup.state];
                       return (
                         <section
@@ -476,7 +472,7 @@ function OverrideMatchPreview({
                                 data-match-model-state={row.state}
                                 data-match-model-status={row.state}
                                 data-match-provider={provider.provider}
-                                key={row.model.provider + "/" + row.model.id}
+                                key={`${row.model.provider}/${row.model.id}`}
                               >
                                 <span data-match-model-name>
                                   {row.model.name}
@@ -501,7 +497,7 @@ function OverrideMatchPreview({
                   </section>
                 );
               })}
-            </div>
+            </fieldset>
             {matches.raw.length > PREVIEW_LIST_LIMIT ? (
               <Button
                 type="button"
