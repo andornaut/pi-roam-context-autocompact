@@ -29,7 +29,7 @@ export const messages = piRoamContextAutocompactPlugin.messages({
     modelRegexDescription:
       "Matches model IDs or display names, case-insensitively. List order decides precedence.",
     modelRegexPlaceholder: "^mistral[- ]5\\b",
-    enabledLabel: "Enable this model override",
+    enabledLabel: "Enabled",
     enabledHelp: "Disabled overrides stay in the list but do not match models.",
     removeOverride: "Remove",
     removeOverrideAt: (index: number) => `Remove model override ${index}`,
