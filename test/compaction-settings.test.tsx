@@ -3,13 +3,31 @@ import { afterEach, it } from "node:test";
 
 import {
   BACKGROUND_CONTEXT as context,
+  constant,
+  deny,
   type KeptFrom,
+  listOf,
+  obj,
+  ordered,
+  plugin,
+  Server,
+  str,
 } from "@earendil-works/pi-roam/v1";
+import {
+  ListedProvider,
+  ModelInfo,
+  ModelsRefreshedAt,
+  ProviderId,
+  type ProviderRows,
+  SessionModels,
+} from "@earendil-works/pi-roam/v1/providers";
 import { ids } from "@earendil-works/pi-roam/v1/testing";
 import {
   type PageStandIns,
   pageStandIns,
+  type StandIn,
   standIn,
+  standInRows,
   standInValue,
 } from "@earendil-works/pi-roam/v1/testing/page";
 import { ThingPart, useThing } from "@earendil-works/pi-roam/v1/web";
@@ -39,6 +57,122 @@ const NO_ROUTE = {
   go: () => {},
   replace: () => {},
 };
+
+// Mirror the provider remote's wire declaration so the real useSessionModels hold reads this stand-in.
+const ProviderModels = plugin("pi.providers").remote("model-provider-models", {
+  version: 1,
+  params: { provider: ProviderId },
+  hostAddress: () => Server(),
+  admission: obj({}),
+  state: {
+    providerName: str(),
+    refreshedAt: ModelsRefreshedAt,
+    defined: str(),
+    models: listOf(ModelInfo),
+  },
+});
+const ListedOrder = ordered(ListedProvider, {
+  key: ["provider"],
+  order: ["at"],
+});
+const ModelOrder = ordered(ModelInfo, {
+  key: ["model"],
+  order: ["name", "model"],
+});
+
+type CatalogState =
+  | { readonly kind: "ready"; readonly rows: readonly ProviderRows[] }
+  | { readonly kind: "loading" | "unavailable" }
+  | { readonly kind: "failed"; readonly error: string };
+
+function modelInfo(
+  id: string,
+  name: string,
+  contextWindow = 1_048_576,
+): ModelInfo {
+  return {
+    model: ids.model(id),
+    name,
+    reasoning: false,
+    contextWindow,
+    cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+  };
+}
+
+function providerRow(
+  id: string,
+  name: string,
+  providerName: string,
+  models: readonly ModelInfo[],
+): ProviderRows {
+  return {
+    provider: ids.thing(id) as ProviderId,
+    name,
+    providerName,
+    models: [...models],
+  };
+}
+
+const readyCatalog = (rows: readonly ProviderRows[]): CatalogState => ({
+  kind: "ready",
+  rows,
+});
+
+function catalogStandIns(state: CatalogState): StandIn[] {
+  const rows = state.kind === "ready" ? state.rows : [];
+  const listed = standInRows(
+    "preview-listed",
+    ListedOrder,
+    rows.map((row, at) => ({ provider: row.provider, name: row.name, at })),
+  );
+  const modelLists = rows.map((row, index) =>
+    standInRows(`preview-models-${index}`, ModelOrder, row.models),
+  );
+  const session: StandIn = {
+    serve: (host) => {
+      host.serve(
+        SessionModels,
+        (_params, _principal, _admitted, self) => ({
+          complete: constant(state.kind === "ready"),
+          providers: constant(rows.map((row) => row.provider)),
+          listed: listed.list(self, "listed").value,
+          definition: async () => {
+            throw new Error("Not used by the preview");
+          },
+          list: async () => [...rows],
+          typed: async () => [],
+        }),
+        state.kind === "unavailable"
+          ? {
+              admit: () => constant(deny("preview catalog unavailable")),
+            }
+          : undefined,
+      );
+    },
+  };
+  const providers: StandIn = {
+    serve: (host) => {
+      host.serve(
+        ProviderModels,
+        ({ provider }, _principal, _admitted, self) => {
+          const index = rows.findIndex((row) => row.provider === provider);
+          const row = rows[index];
+          const models = modelLists[index];
+          if (row === undefined || models === undefined) {
+            throw new Error("Unknown preview provider");
+          }
+          return {
+            providerName: constant(row.providerName),
+            refreshedAt: constant<ModelsRefreshedAt>({ kind: "none" }),
+            defined: constant(""),
+            models: models.list(self, "models").value,
+          };
+        },
+      );
+    },
+  };
+  return [listed, ...modelLists, session, providers];
+}
 
 type SettingsValue = ReturnType<typeof standInValue<CompactionSettings>>;
 type ConfigureOverride = (
@@ -76,6 +210,7 @@ async function opened(
   ticks: readonly string[] = ["read", "edit"],
   initial: CompactionSettings = DEFAULT_COMPACTION_SETTINGS,
   overrideConfigure?: ConfigureOverride,
+  catalog: CatalogState = { kind: "ready", rows: [] },
 ): Promise<PageStandIns> {
   const value = standInValue<CompactionSettings>(initial);
   stored = value;
@@ -114,11 +249,15 @@ async function opened(
             },
           };
         }),
+        ...catalogStandIns(catalog),
       ],
       facets: [{ name: piRoamContextAutocompactPlugin.name, facet: web }],
     },
     context,
   );
+  if (catalog.kind === "failed") {
+    page.behavior.failHolds(SessionModels, catalog.error);
+  }
   page.render(node);
   return page;
 }
@@ -191,6 +330,23 @@ const overrideSwitch = (index: number) =>
 const rows = () => [
   ...document.querySelectorAll<HTMLElement>("[data-override-index]"),
 ];
+const preview = (index: number) =>
+  document.querySelector<HTMLElement>(
+    `[data-override-match-preview='${index}']`,
+  )!;
+const previewSummary = (index: number) =>
+  preview(index).querySelector<HTMLElement>("[data-match-summary]");
+const previewItems = (index: number) => [
+  ...preview(index).querySelectorAll<HTMLElement>("[data-match-model]"),
+];
+const showAllButton = (index: number) =>
+  preview(index).querySelector<HTMLButtonElement>("[data-show-all-matches]")!;
+const expandPreview = async (on: PageStandIns, index: number) => {
+  const details = preview(index).querySelector<HTMLDetailsElement>("details")!;
+  if (!details.open) {
+    await on.user.click(previewSummary(index)!);
+  }
+};
 const writes = (on: PageStandIns) =>
   on.log.calls.filter(({ method }) => method === "configure");
 const configures = (on: PageStandIns) =>
@@ -219,6 +375,17 @@ const assertLocked = () => {
       row.querySelector<HTMLButtonElement>("[data-remove-override]")?.disabled,
       true,
     );
+    const matchPreview = row.querySelector<HTMLElement>(
+      "[data-override-match-preview]",
+    );
+    assert.ok(matchPreview);
+    assert.equal(matchPreview.hasAttribute("inert"), true);
+    const showAll = row.querySelector<HTMLButtonElement>(
+      "[data-show-all-matches]",
+    );
+    if (showAll !== null) {
+      assert.equal(showAll.disabled, true);
+    }
   }
 };
 
@@ -297,6 +464,10 @@ it("groups default and override field sets with the confirmed headings, icons an
   assert.equal(defaultGroup.querySelector("hr, [role='separator']"), null);
   assert.equal(defaultGroup.contains(field("backgroundKiB")), true);
   assert.equal(defaultGroup.contains(field("blockingKiB")), true);
+  assert.equal(
+    defaultGroup.querySelector("[data-override-match-preview]"),
+    null,
+  );
 
   for (const [index, row] of rows().entries()) {
     const name = `Model override ${index + 1}`;
@@ -370,6 +541,7 @@ it("groups default and override field sets with the confirmed headings, icons an
 
   const add = on.screen.getByRole("group", { name: "Add model overrides" });
   assert.equal(add.tagName, "FIELDSET");
+  assert.equal(add.querySelector("[data-override-match-preview]"), null);
   assert.equal(add.querySelector("[data-add-override-title]")?.tagName, "H3");
   assert.equal(
     add
@@ -748,6 +920,274 @@ it("is inert for a config-kept Settings row even with Edit granted", async () =>
   );
   assertLocked();
   assert.equal(writes(on).length, 0);
+});
+
+it("previews raw and applied matches with model, provider and shadowing details", async () => {
+  const on = await opened(
+    <EmbeddedSettings />,
+    ["read", "edit"],
+    withOverrides([
+      override("^mistral-5$"),
+      override("^friendly name$"),
+      override("mistral|friendly"),
+    ]),
+    undefined,
+    readyCatalog([
+      providerRow("provider-one", "Personal One", "Provider One", [
+        modelInfo("Mistral-5", "Large model"),
+        modelInfo("other", "Friendly Name"),
+        modelInfo("tiny", "Mistral tiny", 1024),
+      ]),
+    ]),
+  );
+  await waitFor(() => {
+    assert.equal(previewSummary(0)?.textContent, "Raw matches: 1; applied: 1.");
+    assert.equal(previewSummary(1)?.textContent, "Raw matches: 1; applied: 1.");
+    assert.equal(previewSummary(2)?.textContent, "Raw matches: 2; applied: 0.");
+  });
+  on.screen.getByText(
+    "Match previews use the unfiltered catalog of models offered to new sessions.",
+  );
+
+  await expandPreview(on, 0);
+  assert.equal(previewItems(0).length, 1);
+  assert.match(previewItems(0)[0]?.textContent ?? "", /Large model/);
+  assert.match(previewItems(0)[0]?.textContent ?? "", /Mistral-5/);
+  assert.match(previewItems(0)[0]?.textContent ?? "", /Provider One/);
+  assert.match(previewItems(0)[0]?.textContent ?? "", /Account: Personal One/);
+  assert.match(previewItems(0)[0]?.textContent ?? "", /Applied/);
+
+  await expandPreview(on, 1);
+  assert.match(previewItems(1)[0]?.textContent ?? "", /Friendly Name/);
+  assert.match(previewItems(1)[0]?.textContent ?? "", /other/);
+
+  await expandPreview(on, 2);
+  assert.deepEqual(
+    previewItems(2)
+      .map((item) => item.getAttribute("data-match-model"))
+      .sort(),
+    ["Mistral-5", "other"],
+  );
+  const byId = previewItems(2).find(
+    (item) => item.getAttribute("data-match-model") === "Mistral-5",
+  );
+  const byName = previewItems(2).find(
+    (item) => item.getAttribute("data-match-model") === "other",
+  );
+  assert.match(
+    byId?.textContent ?? "",
+    /Shadowed by model override 1 \(\^mistral-5\$\)/,
+  );
+  assert.match(
+    byName?.textContent ?? "",
+    /Shadowed by model override 2 \(\^friendly name\$\)/,
+  );
+  assert.doesNotMatch(preview(2).textContent ?? "", /Mistral tiny/);
+  assert.equal(writes(on).length, 0);
+  assert.deepEqual(on.errors, []);
+});
+
+it("shows would-match models and zero applied for a disabled override", async () => {
+  const on = await opened(
+    <EmbeddedSettings />,
+    ["read", "edit"],
+    withOverrides([override("mistral", false)]),
+    undefined,
+    readyCatalog([
+      providerRow("provider-one", "Personal One", "Provider One", [
+        modelInfo("Mistral-5", "Large model"),
+      ]),
+    ]),
+  );
+  await waitFor(() =>
+    assert.equal(
+      previewSummary(0)?.textContent,
+      "Would-match models: 1; applied: 0.",
+    ),
+  );
+  assert.equal(preview(0).dataset.matchState, "disabled");
+  await expandPreview(on, 0);
+  assert.match(previewItems(0)[0]?.textContent ?? "", /Would match if enabled/);
+  assert.equal(overrideSwitch(0).getAttribute("aria-checked"), "false");
+  assert.equal(writes(on).length, 0);
+  assert.deepEqual(on.errors, []);
+});
+
+it("debounces live draft previews without writes and refreshes on blur before the existing commit", async () => {
+  const on = await opened(
+    <EmbeddedSettings />,
+    ["read", "edit"],
+    withOverrides([override("opus")]),
+    undefined,
+    readyCatalog([
+      providerRow("provider-one", "Personal One", "Provider One", [
+        modelInfo("opus", "Opus One"),
+        modelInfo("mistral", "Mistral Five"),
+        modelInfo("other", "Friendly Name"),
+      ]),
+    ]),
+  );
+  await waitFor(() =>
+    assert.equal(previewSummary(0)?.textContent, "Raw matches: 1; applied: 1."),
+  );
+
+  fireEvent.input(pattern(0)!, { target: { value: "mistral|friendly" } });
+  assert.equal(preview(0).dataset.matchState, "updating");
+  await waitFor(() =>
+    assert.equal(previewSummary(0)?.textContent, "Raw matches: 2; applied: 2."),
+  );
+  assert.equal(writes(on).length, 0);
+
+  fireEvent.input(pattern(0)!, { target: { value: "friendly" } });
+  assert.equal(preview(0).dataset.matchState, "updating");
+  fireEvent.blur(pattern(0)!);
+  assert.equal(previewSummary(0)?.textContent, "Raw matches: 1; applied: 1.");
+  await completed(on, 1);
+  assert.equal(saved(on).overrides[0]?.pattern, "friendly");
+  assert.deepEqual(on.errors, []);
+});
+
+it("shows blank and invalid pattern drafts without writing", async () => {
+  const on = await opened(
+    <EmbeddedSettings />,
+    ["read", "edit"],
+    withOverrides([override("first"), override("second")]),
+  );
+  fireEvent.input(pattern(0)!, { target: { value: "   " } });
+  fireEvent.input(pattern(1)!, { target: { value: "[[" } });
+  await waitFor(() => {
+    assert.equal(preview(0).dataset.matchState, "blank");
+    assert.equal(preview(1).dataset.matchState, "invalid-pattern");
+  });
+  on.screen.getByText("Enter a model regex to preview matches.");
+  on.screen.getByText(
+    "Enter a valid JavaScript regular expression to preview matches.",
+  );
+  assert.equal(writes(on).length, 0);
+  assert.deepEqual(on.errors, []);
+});
+
+it("shows a clear zero-match state", async () => {
+  const on = await opened(
+    <EmbeddedSettings />,
+    ["read", "edit"],
+    withOverrides([override("missing")]),
+  );
+  await waitFor(() =>
+    assert.match(preview(0).textContent ?? "", /Raw matches: 0; applied: 0/),
+  );
+  on.screen.getByText("No models offered to new sessions match this regex.");
+  assert.equal(writes(on).length, 0);
+  assert.deepEqual(on.errors, []);
+});
+
+it("shows a loading catalog state", async () => {
+  const on = await opened(
+    <EmbeddedSettings />,
+    ["read", "edit"],
+    withOverrides([override("model")]),
+    undefined,
+    { kind: "loading" },
+  );
+  await on.screen.findByText("Loading models offered to new sessions...");
+  assert.equal(preview(0).dataset.matchState, "loading");
+  assert.equal(writes(on).length, 0);
+  assert.deepEqual(on.errors, []);
+});
+
+it("shows an unavailable catalog state", async () => {
+  const on = await opened(
+    <EmbeddedSettings />,
+    ["read", "edit"],
+    withOverrides([override("model")]),
+    undefined,
+    { kind: "unavailable" },
+  );
+  await on.screen.findByText(/Models offered to new sessions are unavailable:/);
+  assert.equal(preview(0).dataset.matchState, "unavailable");
+  assert.equal(writes(on).length, 0);
+  assert.deepEqual(on.errors, []);
+});
+
+it("shows a failed catalog state", async () => {
+  const on = await opened(
+    <EmbeddedSettings />,
+    ["read", "edit"],
+    withOverrides([override("model")]),
+    undefined,
+    { kind: "failed", error: "catalog refused" },
+  );
+  await on.screen.findByText(
+    "Could not load models offered to new sessions: catalog refused",
+  );
+  assert.equal(preview(0).dataset.matchState, "failed");
+  assert.equal(writes(on).length, 0);
+  assert.deepEqual(on.errors, []);
+});
+
+it("caps a long match list and provides Show all and Show fewer", async () => {
+  const on = await opened(
+    <EmbeddedSettings />,
+    ["read", "edit"],
+    withOverrides([override("^model-")]),
+    undefined,
+    readyCatalog([
+      providerRow(
+        "provider-one",
+        "Personal One",
+        "Provider One",
+        Array.from({ length: 7 }, (_, index) =>
+          modelInfo(`model-${index}`, `Model ${index}`),
+        ),
+      ),
+    ]),
+  );
+  await waitFor(() =>
+    assert.equal(previewSummary(0)?.textContent, "Raw matches: 7; applied: 7."),
+  );
+  await expandPreview(on, 0);
+  assert.equal(previewItems(0).length, 5);
+  assert.equal(showAllButton(0).textContent, "Show all");
+
+  await on.user.click(showAllButton(0));
+  assert.equal(previewItems(0).length, 7);
+  assert.equal(showAllButton(0).textContent, "Show fewer");
+  assert.equal(showAllButton(0).getAttribute("aria-expanded"), "true");
+
+  await on.user.click(showAllButton(0));
+  assert.equal(previewItems(0).length, 5);
+  assert.equal(showAllButton(0).textContent, "Show all");
+  assert.equal(showAllButton(0).getAttribute("aria-expanded"), "false");
+  assert.equal(writes(on).length, 0);
+  assert.deepEqual(on.errors, []);
+});
+
+it("renders match counts read-only and keeps expansion controls locked", async () => {
+  const on = await opened(
+    <EmbeddedSettings readOnly />,
+    ["read", "edit"],
+    withOverrides([override("^model-")]),
+    undefined,
+    readyCatalog([
+      providerRow(
+        "provider-one",
+        "Personal One",
+        "Provider One",
+        Array.from({ length: 6 }, (_, index) =>
+          modelInfo(`model-${index}`, `Model ${index}`),
+        ),
+      ),
+    ]),
+  );
+  await waitFor(() =>
+    assert.equal(previewSummary(0)?.textContent, "Raw matches: 6; applied: 6."),
+  );
+  assertLocked();
+  assert.equal(preview(0).hasAttribute("inert"), true);
+  assert.equal(showAllButton(0).disabled, true);
+  assertNoSaveCancel(on);
+  assert.equal(writes(on).length, 0);
+  assert.deepEqual(on.errors, []);
 });
 
 it("registers the Settings part on the thing page", () => {

@@ -22,7 +22,18 @@ import {
   useMessages,
   ViewAgendaIcon,
 } from "@earendil-works/pi-roam/v1/web";
-import { Fragment, useId, useRef, useState } from "react";
+import {
+  type SessionModelsHold,
+  useSessionModels,
+} from "@earendil-works/pi-roam/v1/web/providers";
+import {
+  Fragment,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 
 import {
   type CompactionSettings,
@@ -32,6 +43,12 @@ import {
   normalizeCompactionSettings,
 } from "./contract.ts";
 import { messages } from "./messages.ts";
+import {
+  type CatalogOverride,
+  type OverrideMatches,
+  previewModelMatches,
+} from "./model-matching.ts";
+import { TOKENS_PER_KIB } from "./policy.ts";
 
 /** What the part reads: its registration's `read` (`web.tsx`). */
 export const SETTINGS_READ = [
@@ -45,6 +62,15 @@ type DraftOverride = {
   readonly enabled: boolean;
   readonly backgroundKiB: string;
   readonly blockingKiB: string;
+};
+
+type OfferedModel = {
+  readonly accountName: string;
+  readonly contextWindow: number;
+  readonly id: string;
+  readonly name: string;
+  readonly provider: string;
+  readonly providerName: string;
 };
 
 type Draft = {
@@ -62,6 +88,8 @@ type AddDraft = {
 type Edit = Access<typeof CompactionSettingsKind.contract, "edit"> | undefined;
 
 const FULL_WIDTH = { width: "100%" } as const;
+const PREVIEW_DEBOUNCE_MS = 200;
+const PREVIEW_LIST_LIMIT = 5;
 
 function draftOf(settings: CompactionSettings): Draft {
   return {
@@ -96,6 +124,17 @@ function normalizedCandidate(candidate: Draft): CompactionSettings {
   });
 }
 
+function catalogOverrides(
+  overrides: readonly DraftOverride[],
+): CatalogOverride[] {
+  return overrides.map((override) => ({
+    pattern: override.pattern,
+    enabled: override.enabled,
+    backgroundTargetTokens: Number(override.backgroundKiB) * TOKENS_PER_KIB,
+    blockingTargetTokens: Number(override.blockingKiB) * TOKENS_PER_KIB,
+  }));
+}
+
 function sameOverride(left: DraftOverride, right: DraftOverride): boolean {
   return (
     left.pattern === right.pattern &&
@@ -127,6 +166,39 @@ function keyedOverrides(entries: readonly DraftOverride[]) {
     seen.set(group, occurrence + 1);
     return { entry, key: `${group}:${occurrence}` };
   });
+}
+
+/** Settle pattern edits briefly, while enable, threshold and row-structure changes stay immediate. */
+function usePreviewOverrides(overrides: readonly DraftOverride[]) {
+  const patternKey = JSON.stringify(overrides.map(({ pattern }) => pattern));
+  const latest = useRef(overrides);
+  useEffect(() => {
+    latest.current = overrides;
+  }, [overrides]);
+  const [settled, setSettled] = useState(() => ({
+    key: patternKey,
+    length: overrides.length,
+    overrides,
+  }));
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      const current = latest.current;
+      setSettled({
+        key: patternKey,
+        length: current.length,
+        overrides: current,
+      });
+    }, PREVIEW_DEBOUNCE_MS);
+    return () => clearTimeout(timer);
+  }, [patternKey]);
+  const settling =
+    settled.key !== patternKey && settled.length === overrides.length;
+  return {
+    overrides: settling ? settled.overrides : overrides,
+    refresh: () =>
+      setSettled({ key: patternKey, length: overrides.length, overrides }),
+    settling,
+  };
 }
 
 /** One labeled text control with an explicit description relationship and raw-value editing. */
@@ -221,27 +293,184 @@ function EnableSwitch({
   );
 }
 
+/** A read-only match preview for one existing override, using the current settled draft list. */
+function OverrideMatchPreview({
+  catalog,
+  index,
+  locked,
+  matches,
+  overrides,
+  settling,
+}: {
+  readonly catalog: SessionModelsHold;
+  readonly index: number;
+  readonly locked: boolean;
+  readonly matches: OverrideMatches<OfferedModel>;
+  readonly overrides: readonly DraftOverride[];
+  readonly settling: boolean;
+}) {
+  const { t } = useMessages(messages);
+  const [showAll, setShowAll] = useState(false);
+  const listId = useId();
+  let note: string | undefined;
+  let state: string = matches.kind;
+  if (settling) {
+    note = t("matchUpdating");
+    state = "updating";
+  } else if (matches.kind === "blank") {
+    note = t("matchBlank");
+  } else if (matches.kind === "invalid-pattern") {
+    note = t("matchInvalidPattern");
+  } else if (catalog.kind === "loading") {
+    note = t("matchLoading");
+    state = catalog.kind;
+  } else if (catalog.kind === "unavailable") {
+    note = t("matchUnavailable", catalog.why);
+    state = catalog.kind;
+  } else if (catalog.kind === "failed") {
+    note = t("matchFailed", catalog.error);
+    state = catalog.kind;
+  }
+  if (note !== undefined) {
+    return (
+      <div
+        aria-live="polite"
+        data-match-state={state}
+        data-override-match-preview={index}
+        inert={locked}
+      >
+        <RowNote>{note}</RowNote>
+      </div>
+    );
+  }
+
+  let problem: string | undefined;
+  if (matches.kind === "invalid-thresholds") {
+    problem = t("matchInvalidThresholds");
+  } else if (matches.kind === "disabled") {
+    problem = t("matchDisabled");
+  }
+  const shadowed = new Map(
+    matches.shadowed.map(
+      ({ earlierOverride, model }) => [model, earlierOverride] as const,
+    ),
+  );
+  const applied = new Set(matches.applied);
+  const visible = showAll
+    ? matches.raw
+    : matches.raw.slice(0, PREVIEW_LIST_LIMIT);
+  const counts =
+    matches.kind === "disabled"
+      ? t("matchWouldMatchCounts", matches.raw.length)
+      : t("matchCounts", matches.raw.length, matches.applied.length);
+  return (
+    <div
+      data-match-state={matches.kind}
+      data-override-match-preview={index}
+      inert={locked}
+    >
+      {problem === undefined ? null : <RowNote>{problem}</RowNote>}
+      {matches.raw.length === 0 ? (
+        <>
+          <RowNote>{counts}</RowNote>
+          <RowNote>{t("matchNoMatches")}</RowNote>
+        </>
+      ) : (
+        <details data-match-details="">
+          <summary aria-live="polite" data-match-summary="">
+            {counts}
+          </summary>
+          <ul aria-label={t("matchListLabel")} data-match-list="" id={listId}>
+            {visible.map((model) => {
+              const earlier = shadowed.get(model);
+              let status: string;
+              if (earlier !== undefined) {
+                status = t(
+                  "matchShadowedBy",
+                  earlier + 1,
+                  overrides[earlier]?.pattern.trim() ?? "",
+                );
+              } else if (matches.kind === "disabled") {
+                status = t("matchWouldMatch");
+              } else if (applied.has(model)) {
+                status = t("matchApplied");
+              } else {
+                status = t("matchNotApplied");
+              }
+              return (
+                <li
+                  data-match-model={model.id}
+                  data-match-model-status={status}
+                  key={`${model.provider}/${model.id}`}
+                >
+                  <span data-match-model-name>{model.name}</span>
+                  {" | "}
+                  <code data-match-model-id>{model.id}</code>
+                  {" | "}
+                  <span data-match-provider-name>{model.providerName}</span>
+                  {model.accountName === model.providerName ? null : (
+                    <>
+                      {" | "}
+                      <span data-match-provider-account>
+                        {t("matchProviderAccount", model.accountName)}
+                      </span>
+                    </>
+                  )}
+                  <div>{status}</div>
+                </li>
+              );
+            })}
+          </ul>
+          {matches.raw.length > PREVIEW_LIST_LIMIT ? (
+            <Button
+              type="button"
+              aria-controls={listId}
+              aria-expanded={showAll}
+              data-show-all-matches={index}
+              disabled={locked}
+              hierarchy="tertiary"
+              onClick={() => setShowAll((current) => !current)}
+            >
+              {showAll ? t("matchShowFewer") : t("matchShowAll")}
+            </Button>
+          ) : null}
+        </details>
+      )}
+    </div>
+  );
+}
+
 /** One complete override field set, with its Remove control below the fields. */
 function OverrideFieldset({
+  catalog,
   entry,
   index,
   locked,
+  matches,
   onBackground,
   onBlocking,
   onBlur,
   onEnabled,
   onPattern,
+  onPreviewRefresh,
   onRemove,
+  previewOverrides,
+  previewSettling,
 }: {
+  readonly catalog: SessionModelsHold;
   readonly entry: DraftOverride;
   readonly index: number;
   readonly locked: boolean;
+  readonly matches: OverrideMatches<OfferedModel>;
   readonly onBackground: (value: string) => void;
   readonly onBlocking: (value: string) => void;
   readonly onBlur: () => void;
   readonly onEnabled: (checked: boolean) => void;
   readonly onPattern: (value: string) => void;
+  readonly onPreviewRefresh: () => void;
   readonly onRemove: () => void;
+  readonly previewOverrides: readonly DraftOverride[];
+  readonly previewSettling: boolean;
 }) {
   const { t } = useMessages(messages);
   const id = useId();
@@ -265,11 +494,22 @@ function OverrideFieldset({
           data={{ "data-override-pattern": index }}
           description={t("modelRegexDescription")}
           label={t("modelRegexLabel")}
-          onBlur={onBlur}
+          onBlur={() => {
+            onPreviewRefresh();
+            onBlur();
+          }}
           onChange={onPattern}
           placeholder={t("modelRegexPlaceholder")}
           readOnly={locked}
           value={entry.pattern}
+        />
+        <OverrideMatchPreview
+          catalog={catalog}
+          index={index}
+          locked={locked}
+          matches={matches}
+          overrides={previewOverrides}
+          settling={previewSettling}
         />
         <TextField
           data={{ "data-override-background": index }}
@@ -321,6 +561,7 @@ export function CompactionSettingsForm({
   held,
   kept,
   readOnly,
+  workspace,
 }: ThingSettingsProps<typeof CompactionSettingsKind, typeof SETTINGS_READ>) {
   const stored: CompactionSettings = {
     backgroundKiB: held.data.backgroundKiB,
@@ -335,8 +576,38 @@ export function CompactionSettingsForm({
   const pendingRef = useRef(false);
   const pointerActionRef = useRef(false);
   const { t } = useMessages(messages);
+  const catalog = useSessionModels(workspace, "new");
   const draft = editedDraft ?? draftOf(stored);
+  const {
+    overrides: previewOverrides,
+    refresh: refreshPreview,
+    settling: previewSettling,
+  } = usePreviewOverrides(draft.overrides);
   const rows = keyedOverrides(draft.overrides);
+  const models = useMemo<readonly OfferedModel[]>(
+    () =>
+      catalog.kind === "ready"
+        ? catalog.rows.flatMap((row) =>
+            row.models.map((model) => ({
+              accountName: row.name,
+              contextWindow: model.contextWindow,
+              id: model.model,
+              name: model.name,
+              provider: row.provider,
+              providerName: row.providerName,
+            })),
+          )
+        : [],
+    [catalog],
+  );
+  const matchOverrides = useMemo(
+    () => catalogOverrides(previewOverrides),
+    [previewOverrides],
+  );
+  const matchResults = useMemo(
+    () => previewModelMatches(models, matchOverrides),
+    [models, matchOverrides],
+  );
   const locked = action.pending || edit === undefined;
 
   const editDraft = (next: Draft) => {
@@ -455,6 +726,7 @@ export function CompactionSettingsForm({
       }}
     >
       <RowNote>{t("settingsNote")}</RowNote>
+      {rows.length === 0 ? null : <RowNote>{t("matchCatalogScope")}</RowNote>}
       {edit === undefined ? (
         <RowNote>
           {t(kept !== null ? "configKeptReadOnlyNote" : "readOnlyNote")}
@@ -505,9 +777,11 @@ export function CompactionSettingsForm({
             <Fragment key={key}>
               <Separator data-override-separator="" />
               <OverrideFieldset
+                catalog={catalog}
                 entry={entry}
                 index={index}
                 locked={locked}
+                matches={matchResults[index]!}
                 onBackground={(backgroundKiB) =>
                   update(index, { ...entry, backgroundKiB })
                 }
@@ -519,7 +793,10 @@ export function CompactionSettingsForm({
                   change(replacement(index, { ...entry, enabled }))
                 }
                 onPattern={(pattern) => update(index, { ...entry, pattern })}
+                onPreviewRefresh={refreshPreview}
                 onRemove={() => removeAt(index)}
+                previewOverrides={previewOverrides}
+                previewSettling={previewSettling}
               />
             </Fragment>
           ))}

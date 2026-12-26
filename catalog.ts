@@ -8,31 +8,29 @@ import type {
 } from "@earendil-works/pi-roam/v1/worker";
 
 import {
+  type CatalogOverride,
+  type CompiledModelOverride,
+  compileModelOverrides,
+  eligibleContextWindow,
+  firstMatchingOverride,
+} from "./model-matching.ts";
+import {
   DEFAULT_BACKGROUND_TOKENS,
   DEFAULT_KEEP_RECENT_TOKENS,
   DEFAULT_RESERVE_TOKENS,
   DEFAULT_THRESHOLDS,
-  MIN_CONTEXT_WINDOW,
   policyForContext,
   type PolicyThresholds,
   validThresholds,
 } from "./policy.ts";
+
+export type { CatalogOverride } from "./model-matching.ts";
 
 /** The runtime model fields the catalog needs. Provider is Pi Roam's provider-thing id, not a catalog provider type. */
 type CatalogModel = Pick<
   Model<Api>,
   "id" | "name" | "provider" | "contextWindow"
 >;
-
-/** One model override in the token unit used by the policy. */
-export type CatalogOverride = PolicyThresholds & {
-  readonly pattern: string;
-  readonly enabled: boolean;
-};
-
-type CompiledOverride = PolicyThresholds & {
-  readonly regex: RegExp;
-};
 
 /** Stores provider and model identity separately so failed reads retain exact entries without parsing keys. */
 type CatalogEntry = {
@@ -50,7 +48,7 @@ export class CompactionCatalog {
   #windows: ReadonlyMap<string, CatalogEntry> = new Map();
   #overrides: Readonly<Record<string, CompactionPolicy>> = {};
   #thresholds: PolicyThresholds = DEFAULT_THRESHOLDS;
-  #rules: readonly CompiledOverride[] = [];
+  #rules: readonly CompiledModelOverride[] = [];
 
   /** Harness-wide defaults for models not learned yet, with live per-model overrides. */
   readonly settings: CompactionSettings;
@@ -81,7 +79,7 @@ export class CompactionCatalog {
     if (!validThresholds(thresholds)) {
       return false;
     }
-    const rules = compileOverrides(overrides);
+    const rules = compileModelOverrides(overrides);
     if (
       sameThresholds(this.#thresholds, thresholds) &&
       sameRules(this.#rules, rules)
@@ -110,14 +108,8 @@ export class CompactionCatalog {
       }
     }
     for (const model of models) {
-      if (model.id.length === 0 || model.provider.length === 0) {
-        continue;
-      }
-      if (!Number.isFinite(model.contextWindow)) {
-        continue;
-      }
-      const window = Math.floor(model.contextWindow);
-      if (window < MIN_CONTEXT_WINDOW) {
+      const window = eligibleContextWindow(model);
+      if (window === undefined) {
         continue;
       }
       windows.set(`${model.provider}/${model.id}`, {
@@ -141,10 +133,7 @@ export class CompactionCatalog {
   ): Readonly<Record<string, CompactionPolicy>> {
     const overrides: [string, CompactionPolicy][] = [];
     for (const [key, entry] of windows) {
-      const rule = this.#rules.find(
-        (candidate) =>
-          candidate.regex.test(entry.id) || candidate.regex.test(entry.name),
-      );
+      const rule = firstMatchingOverride(entry, this.#rules);
       const policy = policyForContext(
         entry.contextWindow,
         rule ?? this.#thresholds,
@@ -155,32 +144,6 @@ export class CompactionCatalog {
     }
     return Object.fromEntries(overrides);
   }
-}
-
-/** Compile enabled, valid rules in list order. A malformed stored rule skips only itself. */
-function compileOverrides(
-  overrides: readonly CatalogOverride[],
-): readonly CompiledOverride[] {
-  const rules: CompiledOverride[] = [];
-  for (const override of overrides) {
-    if (!override.enabled || !validThresholds(override)) {
-      continue;
-    }
-    const source = override.pattern.trim();
-    if (source.length === 0) {
-      continue;
-    }
-    try {
-      rules.push({
-        backgroundTargetTokens: override.backgroundTargetTokens,
-        blockingTargetTokens: override.blockingTargetTokens,
-        regex: new RegExp(source, "i"),
-      });
-    } catch {
-      // A malformed stored pattern must not break the catalog or hide every model.
-    }
-  }
-  return rules;
 }
 
 function sameWindows(
@@ -215,9 +178,10 @@ function sameThresholds(
   );
 }
 
+/** Compare effective runtime fields; draft indexes are preview metadata only. */
 function sameRules(
-  before: readonly CompiledOverride[],
-  after: readonly CompiledOverride[],
+  before: readonly CompiledModelOverride[],
+  after: readonly CompiledModelOverride[],
 ): boolean {
   return (
     before.length === after.length &&
