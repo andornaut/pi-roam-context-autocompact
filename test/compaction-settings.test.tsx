@@ -297,6 +297,16 @@ it("groups default and override field sets with the confirmed headings, icons an
     assert.equal(overrideBackground(index)?.value, "256");
     assert.equal(overrideBlocking(index)?.value, "1024");
     assert.ok(overrideSwitch(index));
+    const remove = removeButton(index);
+    assert.equal(
+      row.querySelector("[data-override-header]")?.contains(remove),
+      false,
+    );
+    assert.equal(
+      overrideSwitch(index).compareDocumentPosition(remove) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+      Node.DOCUMENT_POSITION_FOLLOWING,
+    );
   }
   const separators = [
     ...document.querySelectorAll<HTMLElement>("[data-override-separator]"),

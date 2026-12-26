@@ -216,7 +216,7 @@ function EnableSwitch({
   );
 }
 
-/** One complete override field set, with its Remove control in the header. */
+/** One complete override field set, with its Remove control below the fields. */
 function OverrideFieldset({
   entry,
   index,
@@ -255,18 +255,6 @@ function OverrideFieldset({
               {t("overrideLegend", index + 1)}
             </Heading>
           </Fieldset.Legend>
-          <Button
-            type="button"
-            aria-label={t("removeOverrideAt", index + 1)}
-            data-commit-immediately=""
-            data-remove-override={index}
-            disabled={locked}
-            iconStart={<DeleteIcon />}
-            onClick={onRemove}
-            hierarchy="tertiary"
-          >
-            {t("removeOverride")}
-          </Button>
         </Stack>
         <TextField
           data={{ "data-override-pattern": index }}
@@ -304,6 +292,20 @@ function OverrideFieldset({
           disabled={locked}
           onChange={onEnabled}
         />
+        <div>
+          <Button
+            type="button"
+            aria-label={t("removeOverrideAt", index + 1)}
+            data-commit-immediately=""
+            data-remove-override={index}
+            disabled={locked}
+            iconStart={<DeleteIcon />}
+            onClick={onRemove}
+            hierarchy="tertiary"
+          >
+            {t("removeOverride")}
+          </Button>
+        </div>
       </Stack>
     </Fieldset.Root>
   );
