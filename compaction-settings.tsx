@@ -372,7 +372,11 @@ function OverrideMatchPreview({
     >
       {problem === undefined ? null : <RowNote>{problem}</RowNote>}
       <details data-match-details="">
-        <summary aria-live="polite" data-match-summary="">
+        <summary
+          aria-controls={matches.raw.length === 0 ? undefined : listId}
+          aria-live="polite"
+          data-match-summary=""
+        >
           {counts}
         </summary>
         {matches.raw.length === 0 ? (

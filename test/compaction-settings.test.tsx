@@ -511,13 +511,25 @@ it("groups default and override field sets with the confirmed headings, icons an
       "[data-override-match-preview]",
     );
     assert.ok(matchPreview);
+    for (const textField of [
+      pattern(index),
+      overrideBackground(index),
+      overrideBlocking(index),
+    ]) {
+      assert.ok(textField);
+      assert.equal(
+        textField.compareDocumentPosition(matchPreview) &
+          Node.DOCUMENT_POSITION_FOLLOWING,
+        Node.DOCUMENT_POSITION_FOLLOWING,
+      );
+    }
     assert.equal(
-      overrideBlocking(index)!.compareDocumentPosition(matchPreview) &
+      matchPreview.compareDocumentPosition(enableRow) &
         Node.DOCUMENT_POSITION_FOLLOWING,
       Node.DOCUMENT_POSITION_FOLLOWING,
     );
     assert.equal(
-      matchPreview.compareDocumentPosition(enableRow) &
+      matchPreview.compareDocumentPosition(remove) &
         Node.DOCUMENT_POSITION_FOLLOWING,
       Node.DOCUMENT_POSITION_FOLLOWING,
     );
@@ -965,6 +977,10 @@ it("previews raw and applied matches with model, provider and shadowing details"
 
   await expandPreview(on, 0);
   assert.equal(previewItems(0).length, 1);
+  const list = preview(0).querySelector("ul");
+  assert.ok(list);
+  assert.ok(list.id);
+  assert.equal(previewSummary(0)?.getAttribute("aria-controls"), list.id);
   assert.match(previewItems(0)[0]?.textContent ?? "", /Large model/);
   assert.match(previewItems(0)[0]?.textContent ?? "", /Mistral-5/);
   assert.match(previewItems(0)[0]?.textContent ?? "", /Provider One/);
