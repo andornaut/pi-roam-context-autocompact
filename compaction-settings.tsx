@@ -46,6 +46,7 @@ import {
 import { messages } from "./messages.ts";
 import {
   type CatalogOverride,
+  groupModelMatches,
   type OverrideMatches,
   previewModelMatches,
 } from "./model-matching.ts";
@@ -91,6 +92,11 @@ type Edit = Access<typeof CompactionSettingsKind.contract, "edit"> | undefined;
 const FULL_WIDTH = { width: "100%" } as const;
 const PREVIEW_DEBOUNCE_MS = 200;
 const PREVIEW_LIST_LIMIT = 10;
+const MATCH_STATE_COLORS = {
+  applied: "var(--semantic-color-text-positive)",
+  "not-applied": "var(--semantic-color-text-secondary)",
+  shadowed: "var(--semantic-color-text-warning)",
+} as const;
 
 function draftOf(settings: CompactionSettings): Draft {
   return {
@@ -381,19 +387,19 @@ function OverrideMatchPreview({
     matches.kind === "invalid-thresholds"
       ? t("matchInvalidThresholds")
       : undefined;
-  const shadowed = new Map(
-    matches.shadowed.map(
-      ({ earlierOverride, model }) => [model, earlierOverride] as const,
-    ),
+  const grouped = groupModelMatches(
+    matches,
+    showAll ? undefined : PREVIEW_LIST_LIMIT,
   );
-  const applied = new Set(matches.applied);
-  const visible = showAll
-    ? matches.raw
-    : matches.raw.slice(0, PREVIEW_LIST_LIMIT);
   const counts =
     matches.kind === "disabled"
       ? t("matchDisabledCounts", matches.raw.length)
       : t("matchCounts", matches.raw.length, matches.applied.length);
+  const stateLabels = {
+    applied: t("matchApplied"),
+    "not-applied": t("matchNotApplied"),
+    shadowed: t("matchShadowed"),
+  };
   return (
     <div
       data-match-state={matches.kind}
@@ -416,39 +422,86 @@ function OverrideMatchPreview({
           </RowNote>
         ) : (
           <>
-            <ul aria-label={t("matchListLabel")} data-match-list="" id={listId}>
-              {visible.map((model) => {
-                const earlier = shadowed.get(model);
-                let status: string | undefined;
-                if (earlier !== undefined) {
-                  status = t("matchShadowedBy", earlier + 1);
-                } else if (matches.kind === "ready" && applied.has(model)) {
-                  status = t("matchApplied");
-                }
+            <div
+              aria-label={t("matchListLabel")}
+              data-match-list=""
+              id={listId}
+              role="group"
+            >
+              {grouped.providers.map((provider, providerIndex) => {
+                const providerHeaderId = listId + "-provider-" + providerIndex;
+                const providerLabel =
+                  provider.providerName +
+                  (provider.accountName === provider.providerName
+                    ? ""
+                    : " (" +
+                      t("matchProviderAccount", provider.accountName) +
+                      ")");
                 return (
-                  <li
-                    data-match-model={model.id}
-                    data-match-model-status={status}
-                    key={`${model.provider}/${model.id}`}
+                  <section
+                    aria-labelledby={providerHeaderId}
+                    data-match-provider-account={provider.accountName}
+                    data-match-provider-group={provider.provider}
+                    data-match-provider-name={provider.providerName}
+                    key={provider.provider}
                   >
-                    <span data-match-model-name>{model.name}</span>
-                    {" | "}
-                    <code data-match-model-id>{model.id}</code>
-                    {" | "}
-                    <span data-match-provider-name>{model.providerName}</span>
-                    {model.accountName === model.providerName ? null : (
-                      <>
-                        {" | "}
-                        <span data-match-provider-account>
-                          {t("matchProviderAccount", model.accountName)}
-                        </span>
-                      </>
-                    )}
-                    {status === undefined ? null : <div>{status}</div>}
-                  </li>
+                    <div data-match-provider-header="" id={providerHeaderId}>
+                      {providerLabel}
+                    </div>
+                    {provider.states.map((stateGroup) => {
+                      const stateHeaderId =
+                        providerHeaderId + "-" + stateGroup.state;
+                      const label = stateLabels[stateGroup.state];
+                      return (
+                        <section
+                          aria-labelledby={stateHeaderId}
+                          data-match-state-group={stateGroup.state}
+                          key={stateGroup.state}
+                        >
+                          <div
+                            data-match-state-count={stateGroup.total}
+                            data-match-state-header={stateGroup.state}
+                            id={stateHeaderId}
+                            style={{
+                              color: MATCH_STATE_COLORS[stateGroup.state],
+                              fontWeight: 700,
+                            }}
+                          >
+                            {t("matchStateCount", label, stateGroup.total)}
+                          </div>
+                          <ul>
+                            {stateGroup.rows.map((row) => (
+                              <li
+                                data-match-model={row.model.id}
+                                data-match-model-state={row.state}
+                                data-match-model-status={row.state}
+                                data-match-provider={provider.provider}
+                                key={row.model.provider + "/" + row.model.id}
+                              >
+                                <span data-match-model-name>
+                                  {row.model.name}
+                                </span>
+                                {" | "}
+                                <code data-match-model-id>{row.model.id}</code>
+                                {row.state === "shadowed" &&
+                                  row.earlierOverride !== undefined ? (
+                                    <div data-match-shadow-detail="">
+                                      {t(
+                                        "matchShadowedBy",
+                                        row.earlierOverride + 1,
+                                      )}
+                                    </div>
+                                  ) : null}
+                              </li>
+                            ))}
+                          </ul>
+                        </section>
+                      );
+                    })}
+                  </section>
                 );
               })}
-            </ul>
+            </div>
             {matches.raw.length > PREVIEW_LIST_LIMIT ? (
               <Button
                 type="button"

@@ -159,3 +159,177 @@ export function previewModelMatches<T extends MatchingModel>(
     return { kind: "ready", raw, applied, shadowed };
   });
 }
+
+/** The catalog fields needed to label and group preview rows. */
+export type PreviewMatchModel = MatchingModel & {
+  readonly accountName: string;
+  readonly providerName: string;
+};
+
+/** The visible classification of one raw preview match. */
+export type ModelMatchState = "applied" | "shadowed" | "not-applied";
+
+/** One classified model row, retaining its shadowing rule when present. */
+export type ModelMatchRow<T> = {
+  readonly earlierOverride?: number;
+  readonly model: T;
+  readonly state: ModelMatchState;
+};
+
+/** One state within a provider, with its uncapped total and visible rows. */
+export type ModelMatchStateGroup<T> = {
+  readonly rows: readonly ModelMatchRow<T>[];
+  readonly state: ModelMatchState;
+  readonly total: number;
+};
+
+/** One provider's state groups, with its uncapped total. */
+export type ModelMatchProviderGroup<T> = {
+  readonly accountName: string;
+  readonly provider: string;
+  readonly providerName: string;
+  readonly states: readonly ModelMatchStateGroup<T>[];
+  readonly total: number;
+};
+
+/** Sorted provider groups after an optional global visible-row cap. */
+export type GroupedModelMatches<T> = {
+  readonly providers: readonly ModelMatchProviderGroup<T>[];
+  readonly total: number;
+  readonly visible: number;
+};
+
+const MODEL_MATCH_STATE_ORDER: readonly ModelMatchState[] = [
+  "applied",
+  "shadowed",
+  "not-applied",
+];
+
+type MutableProviderGroup<T> = {
+  accountName: string;
+  provider: string;
+  providerName: string;
+  states: Map<ModelMatchState, ModelMatchRow<T>[]>;
+  total: number;
+};
+
+function compareInsensitive(left: string, right: string): number {
+  const foldedLeft = left.toLowerCase();
+  const foldedRight = right.toLowerCase();
+  if (foldedLeft < foldedRight) {
+    return -1;
+  }
+  if (foldedLeft > foldedRight) {
+    return 1;
+  }
+  return 0;
+}
+
+function matchModelKey(model: Pick<MatchingModel, "id" | "provider">): string {
+  return `${model.provider.length}:${model.provider}${model.id}`;
+}
+
+/**
+ * Classify and sort preview rows, then apply one global cap without losing state totals.
+ * Disabled and invalid-threshold rules deliberately expose every raw row as Not applied.
+ */
+export function groupModelMatches<T extends PreviewMatchModel>(
+  matches: OverrideMatches<T>,
+  cap?: number,
+): GroupedModelMatches<T> {
+  const applied = new Set(matches.applied.map((model) => matchModelKey(model)));
+  const shadowed = new Map(
+    matches.shadowed.map(
+      ({ earlierOverride, model }) =>
+        [matchModelKey(model), earlierOverride] as const,
+    ),
+  );
+  const rows = matches.raw.map((model): ModelMatchRow<T> => {
+    const key = matchModelKey(model);
+    if (matches.kind === "ready") {
+      if (applied.has(key)) {
+        return { model, state: "applied" };
+      }
+      const earlierOverride = shadowed.get(key);
+      if (earlierOverride !== undefined) {
+        return { earlierOverride, model, state: "shadowed" };
+      }
+    }
+    return { model, state: "not-applied" };
+  });
+
+  const providers = new Map<string, MutableProviderGroup<T>>();
+  for (const row of rows) {
+    const { model } = row;
+    let provider = providers.get(model.provider);
+    if (provider === undefined) {
+      provider = {
+        accountName: model.accountName,
+        provider: model.provider,
+        providerName: model.providerName,
+        states: new Map(),
+        total: 0,
+      };
+      providers.set(model.provider, provider);
+    }
+    provider.total += 1;
+    const stateRows = provider.states.get(row.state) ?? [];
+    stateRows.push(row);
+    provider.states.set(row.state, stateRows);
+  }
+
+  const allProviders: ModelMatchProviderGroup<T>[] = [];
+  for (const provider of providers.values()) {
+    const states: ModelMatchStateGroup<T>[] = [];
+    for (const state of MODEL_MATCH_STATE_ORDER) {
+      const stateRows = provider.states.get(state);
+      if (stateRows !== undefined) {
+        stateRows.sort(
+          (left, right) =>
+            compareInsensitive(left.model.name, right.model.name) ||
+            compareInsensitive(left.model.id, right.model.id),
+        );
+        states.push({ rows: stateRows, state, total: stateRows.length });
+      }
+    }
+    allProviders.push({
+      accountName: provider.accountName,
+      provider: provider.provider,
+      providerName: provider.providerName,
+      states,
+      total: provider.total,
+    });
+  }
+  allProviders.sort(
+    (left, right) =>
+      compareInsensitive(left.providerName, right.providerName) ||
+      compareInsensitive(left.accountName, right.accountName) ||
+      compareInsensitive(left.provider, right.provider),
+  );
+  const sortedRows = allProviders.flatMap((provider) =>
+    provider.states.flatMap((stateGroup) => stateGroup.rows),
+  );
+
+  const visibleRows =
+    cap === undefined
+      ? sortedRows
+      : sortedRows.slice(0, Math.max(0, Math.floor(cap)));
+  const visibleRowSet = new Set(visibleRows);
+  const visibleProviders = allProviders
+    .map((provider) => {
+      const states = provider.states
+        .map((stateGroup) => ({
+          rows: stateGroup.rows.filter((row) => visibleRowSet.has(row)),
+          state: stateGroup.state,
+          total: stateGroup.total,
+        }))
+        .filter((stateGroup) => stateGroup.rows.length > 0);
+      return { ...provider, states };
+    })
+    .filter((provider) => provider.states.length > 0);
+  return {
+    providers: visibleProviders,
+    total: rows.length,
+    visible: visibleRows.length,
+  };
+}

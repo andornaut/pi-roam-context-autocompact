@@ -328,6 +328,21 @@ const previewSummary = (index: number) =>
 const previewItems = (index: number) => [
   ...preview(index).querySelectorAll<HTMLElement>("[data-match-model]"),
 ];
+const previewContainer = (index: number) =>
+  preview(index).querySelector<HTMLElement>("[data-match-list]");
+const providerGroups = (index: number) => [
+  ...preview(index).querySelectorAll<HTMLElement>(
+    "[data-match-provider-group]",
+  ),
+];
+const stateGroups = (root: HTMLElement) => [
+  ...root.querySelectorAll<HTMLElement>("[data-match-state-group]"),
+];
+const stateHeaders = (index: number) => [
+  ...preview(index).querySelectorAll<HTMLElement>(
+    "[data-match-state-header]",
+  ),
+];
 const showAllButton = (index: number) =>
   preview(index).querySelector<HTMLButtonElement>("[data-show-all-matches]")!;
 const expandPreview = async (on: PageStandIns, index: number) => {
@@ -967,65 +982,147 @@ it("is inert for a config-kept Settings row even with Edit granted", async () =>
   assert.equal(writes(on).length, 0);
 });
 
-it("previews raw and applied matches with model, provider and shadowing details", async () => {
+it("groups previews by sorted provider and state with labelled headers", async () => {
   const on = await opened(
     <EmbeddedSettings />,
     ["read", "edit"],
     withOverrides([
-      override("^mistral-5$"),
-      override("^friendly name$"),
-      override("mistral|friendly"),
+      override("^a-model$|^z-model$"),
+      override("model|friendly|other"),
+      override("model|friendly|other", false),
     ]),
     undefined,
     readyCatalog([
-      providerRow("provider-one", "Personal One", "Provider One", [
-        modelInfo("Mistral-5", "Large model"),
-        modelInfo("other", "Friendly Name"),
-        modelInfo("tiny", "Mistral tiny", 1024),
+      providerRow("provider-z", "Shared", "zeta", [
+        modelInfo("z-model", "Zulu"),
+        modelInfo("z-friendly", "Friendly Name"),
+      ]),
+      providerRow("provider-a", "Shared", "Alpha", [
+        modelInfo("a-model", "alpha"),
+        modelInfo("a-friendly", "Friendly Name"),
+      ]),
+      providerRow("provider-b", "Alpha", "Alpha", [
+        modelInfo("b-model", "beta"),
+        modelInfo("b-other", "Alpha"),
       ]),
     ]),
   );
   await waitFor(() => {
-    assert.equal(previewSummary(0)?.textContent, "1 match, 1 applied");
-    assert.equal(previewSummary(1)?.textContent, "1 match, 1 applied");
-    assert.equal(previewSummary(2)?.textContent, "2 matches, 0 applied");
+    assert.equal(previewSummary(0)?.textContent, "2 matches, 2 applied");
+    assert.equal(previewSummary(1)?.textContent, "6 matches, 4 applied");
+    assert.equal(
+      previewSummary(2)?.textContent,
+      "Disabled, would match 6 models",
+    );
   });
   on.screen.getByText(
     "Match previews use the unfiltered catalog of models offered to new sessions.",
   );
 
-  await expandPreview(on, 0);
-  assert.equal(previewItems(0).length, 1);
-  const list = preview(0).querySelector("ul");
-  assert.ok(list);
-  assert.ok(list.id);
-  assert.equal(previewSummary(0)?.getAttribute("aria-controls"), list.id);
-  assert.match(previewItems(0)[0]?.textContent ?? "", /Large model/);
-  assert.match(previewItems(0)[0]?.textContent ?? "", /Mistral-5/);
-  assert.match(previewItems(0)[0]?.textContent ?? "", /Provider One/);
-  assert.match(previewItems(0)[0]?.textContent ?? "", /Account: Personal One/);
-  assert.match(previewItems(0)[0]?.textContent ?? "", /Applied/);
-
   await expandPreview(on, 1);
-  assert.match(previewItems(1)[0]?.textContent ?? "", /Friendly Name/);
-  assert.match(previewItems(1)[0]?.textContent ?? "", /other/);
+  const container = previewContainer(1);
+  assert.ok(container);
+  assert.ok(container.id);
+  assert.equal(
+    previewSummary(1)?.getAttribute("aria-controls"),
+    container.id,
+  );
+  const groups = providerGroups(1);
+  assert.deepEqual(
+    groups.map(
+      (group) =>
+        group.querySelector("[data-match-provider-header]")?.textContent,
+    ),
+    ["Alpha", "Alpha (Account: Shared)", "zeta (Account: Shared)"],
+  );
+  assert.equal(
+    new Set(groups.map((group) => group.dataset.matchProviderGroup)).size,
+    3,
+  );
+  for (const group of groups) {
+    const providerLabel = group.getAttribute("aria-labelledby");
+    assert.ok(providerLabel);
+    assert.equal(
+      document.getElementById(providerLabel)?.textContent,
+      group.querySelector("[data-match-provider-header]")?.textContent,
+    );
+    for (const state of stateGroups(group)) {
+      const stateLabel = state.getAttribute("aria-labelledby");
+      assert.ok(stateLabel);
+      assert.equal(
+        document.getElementById(stateLabel)?.textContent,
+        state.querySelector("[data-match-state-header]")?.textContent,
+      );
+    }
+  }
+
+  const alphaAccount = groups[1]!;
+  assert.deepEqual(
+    stateGroups(alphaAccount).map((group) =>
+      group.getAttribute("data-match-state-group"),
+    ),
+    ["applied", "shadowed"],
+  );
+  const appliedHeader = alphaAccount.querySelector<HTMLElement>(
+    "[data-match-state-header='applied']",
+  );
+  const shadowedHeader = alphaAccount.querySelector<HTMLElement>(
+    "[data-match-state-header='shadowed']",
+  );
+  assert.equal(appliedHeader?.textContent, "Applied (1)");
+  assert.equal(
+    appliedHeader?.style.color,
+    "var(--semantic-color-text-positive)",
+  );
+  assert.equal(appliedHeader?.style.fontWeight, "700");
+  assert.equal(shadowedHeader?.textContent, "Shadowed (1)");
+  assert.equal(
+    shadowedHeader?.style.color,
+    "var(--semantic-color-text-warning)",
+  );
+  assert.equal(shadowedHeader?.style.fontWeight, "700");
+  assert.deepEqual(
+    [...groups[0]!.querySelectorAll<HTMLElement>("[data-match-model]")].map(
+      (item) => item.getAttribute("data-match-model"),
+    ),
+    ["b-other", "b-model"],
+  );
+  const shadowedRow = [
+    ...alphaAccount.querySelectorAll<HTMLElement>("[data-match-model]"),
+  ].find((item) => item.getAttribute("data-match-model") === "a-model");
+  assert.match(
+    shadowedRow?.textContent ?? "",
+    /Shadowed by model override 1/,
+  );
+  for (const item of previewItems(1)) {
+    assert.equal(item.querySelector("[data-match-provider-name]"), null);
+    assert.equal(item.querySelector("[data-match-provider-account]"), null);
+    assert.doesNotMatch(item.textContent ?? "", /Account:/);
+    assert.doesNotMatch(item.textContent ?? "", /Applied/);
+  }
 
   await expandPreview(on, 2);
-  assert.deepEqual(
-    previewItems(2)
-      .map((item) => item.getAttribute("data-match-model"))
-      .sort(),
-    ["Mistral-5", "other"],
-  );
-  const byId = previewItems(2).find(
-    (item) => item.getAttribute("data-match-model") === "Mistral-5",
-  );
-  const byName = previewItems(2).find(
-    (item) => item.getAttribute("data-match-model") === "other",
-  );
-  assert.match(byId?.textContent ?? "", /Shadowed by model override 1/);
-  assert.match(byName?.textContent ?? "", /Shadowed by model override 2/);
-  assert.doesNotMatch(preview(2).textContent ?? "", /Mistral tiny/);
+  assert.equal(providerGroups(2).length, 3);
+  for (const group of providerGroups(2)) {
+    assert.deepEqual(
+      stateGroups(group).map((state) =>
+        state.getAttribute("data-match-state-group"),
+      ),
+      ["not-applied"],
+    );
+  }
+  for (const header of stateHeaders(2)) {
+    assert.equal(header.textContent, "Not applied (2)");
+    assert.equal(
+      header.style.color,
+      "var(--semantic-color-text-secondary)",
+    );
+    assert.equal(header.style.fontWeight, "700");
+  }
+  for (const item of previewItems(2)) {
+    assert.equal(item.getAttribute("data-match-model-status"), "not-applied");
+    assert.equal(item.querySelector("[data-match-shadow-detail]"), null);
+  }
   assert.equal(writes(on).length, 0);
   assert.deepEqual(on.errors, []);
 });
@@ -1050,11 +1147,62 @@ it("shows would-match models and zero applied for a disabled override", async ()
   );
   assert.equal(preview(0).dataset.matchState, "disabled");
   await expandPreview(on, 0);
+  const header = preview(0).querySelector<HTMLElement>(
+    "[data-match-state-header='not-applied']",
+  );
+  assert.equal(header?.textContent, "Not applied (1)");
   assert.equal(
     previewItems(0)[0]?.getAttribute("data-match-model-status"),
+    "not-applied",
+  );
+  assert.equal(
+    previewItems(0)[0]?.querySelector("[data-match-shadow-detail]"),
     null,
   );
   assert.equal(overrideSwitch(0).getAttribute("aria-checked"), "false");
+  assert.equal(writes(on).length, 0);
+  assert.deepEqual(on.errors, []);
+});
+
+it("classifies invalid-threshold matches as Not applied without shadow detail", async () => {
+  const on = await opened(
+    <EmbeddedSettings />,
+    ["read", "edit"],
+    withOverrides([
+      override("mistral"),
+      { ...override("mistral"), backgroundKiB: 1024, blockingKiB: 512 },
+    ]),
+    undefined,
+    readyCatalog([
+      providerRow("provider-one", "Personal One", "Provider One", [
+        modelInfo("Mistral-5", "Large model"),
+      ]),
+    ]),
+  );
+  await waitFor(() => {
+    assert.equal(preview(1).dataset.matchState, "invalid-thresholds");
+    assert.equal(previewSummary(1)?.textContent, "1 match, 0 applied");
+  });
+  await expandPreview(on, 1);
+  on.screen.getByText(
+    "Enter a valid background and blocking pair to preview applied models.",
+  );
+  const header = preview(1).querySelector<HTMLElement>(
+    "[data-match-state-header='not-applied']",
+  );
+  assert.equal(header?.textContent, "Not applied (1)");
+  assert.equal(
+    header?.style.color,
+    "var(--semantic-color-text-secondary)",
+  );
+  assert.equal(
+    previewItems(1)[0]?.getAttribute("data-match-model-status"),
+    "not-applied",
+  );
+  assert.equal(
+    previewItems(1)[0]?.querySelector("[data-match-shadow-detail]"),
+    null,
+  );
   assert.equal(writes(on).length, 0);
   assert.deepEqual(on.errors, []);
 });
@@ -1199,17 +1347,20 @@ it("shows a failed catalog state", async () => {
   assert.deepEqual(on.errors, []);
 });
 
-it("caps a long match list at ten and preserves existing blur commits", async () => {
+it("caps one globally sorted group tree at ten and preserves blur commits", async () => {
   const on = await opened(
     <EmbeddedSettings />,
     ["read", "edit"],
     withOverrides([override("^model-")]),
     undefined,
     readyCatalog([
+      providerRow("provider-z", "Personal Z", "Zeta", [
+        modelInfo("model-z", "Zulu"),
+      ]),
       providerRow(
-        "provider-one",
-        "Personal One",
-        "Provider One",
+        "provider-a",
+        "Personal A",
+        "Alpha",
         Array.from({ length: 11 }, (_, index) =>
           modelInfo(`model-${index}`, `Model ${index}`),
         ),
@@ -1217,11 +1368,21 @@ it("caps a long match list at ten and preserves existing blur commits", async ()
     ]),
   );
   await waitFor(() =>
-    assert.equal(previewSummary(0)?.textContent, "11 matches, 11 applied"),
+    assert.equal(previewSummary(0)?.textContent, "12 matches, 12 applied"),
   );
   await expandPreview(on, 0);
   assert.equal(previewItems(0).length, 10);
-  assert.equal(showAllButton(0).textContent, "Show all 11 models");
+  assert.equal(providerGroups(0).length, 1);
+  assert.deepEqual(
+    stateHeaders(0).map((header) => header.textContent),
+    ["Applied (11)"],
+  );
+  const container = previewContainer(0);
+  assert.ok(container);
+  assert.ok(container.id);
+  assert.equal(previewSummary(0)?.getAttribute("aria-controls"), container.id);
+  assert.equal(showAllButton(0).getAttribute("aria-controls"), container.id);
+  assert.equal(showAllButton(0).textContent, "Show all 12 models");
   assert.equal(writes(on).length, 0);
 
   fireEvent.input(pattern(0)!, { target: { value: "^model" } });
@@ -1233,14 +1394,25 @@ it("caps a long match list at ten and preserves existing blur commits", async ()
   assert.equal(writes(on).length, 1);
 
   await on.user.click(showAllButton(0));
-  assert.equal(previewItems(0).length, 11);
+  assert.equal(previewItems(0).length, 12);
+  assert.equal(providerGroups(0).length, 2);
+  assert.deepEqual(
+    stateHeaders(0).map((header) => header.textContent),
+    ["Applied (11)", "Applied (1)"],
+  );
   assert.equal(showAllButton(0).textContent, "Show fewer");
   assert.equal(showAllButton(0).getAttribute("aria-expanded"), "true");
+  assert.equal(showAllButton(0).getAttribute("aria-controls"), container.id);
   assert.equal(writes(on).length, 1);
 
   await on.user.click(showAllButton(0));
   assert.equal(previewItems(0).length, 10);
-  assert.equal(showAllButton(0).textContent, "Show all 11 models");
+  assert.equal(providerGroups(0).length, 1);
+  assert.deepEqual(
+    stateHeaders(0).map((header) => header.textContent),
+    ["Applied (11)"],
+  );
+  assert.equal(showAllButton(0).textContent, "Show all 12 models");
   assert.equal(showAllButton(0).getAttribute("aria-expanded"), "false");
   assert.equal(writes(on).length, 1);
   assert.deepEqual(on.errors, []);
@@ -1268,6 +1440,14 @@ it("renders match counts read-only and keeps expansion controls locked", async (
   );
   assertLocked();
   assert.equal(preview(0).hasAttribute("inert"), true);
+  const container = previewContainer(0);
+  assert.ok(container);
+  assert.equal(previewSummary(0)?.getAttribute("aria-controls"), container.id);
+  assert.equal(showAllButton(0).getAttribute("aria-controls"), container.id);
+  assert.deepEqual(
+    stateHeaders(0).map((header) => header.textContent),
+    ["Applied (11)"],
+  );
   assert.equal(showAllButton(0).disabled, true);
   assert.equal(showAllButton(0).textContent, "Show all 11 models");
   assertNoSaveCancel(on);
