@@ -298,13 +298,30 @@ it("groups default and override field sets with the confirmed headings, icons an
     assert.equal(overrideBlocking(index)?.value, "1024");
     assert.ok(overrideSwitch(index));
     const remove = removeButton(index);
+    const actions = row.querySelector("[data-override-actions]");
+    assert.ok(actions);
+    assert.equal(actions.contains(overrideSwitch(index)), true);
+    assert.equal(actions.contains(remove), true);
     assert.equal(
       row.querySelector("[data-override-header]")?.contains(remove),
       false,
     );
     assert.equal(
+      overrideBlocking(index)!.compareDocumentPosition(actions) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+      Node.DOCUMENT_POSITION_FOLLOWING,
+    );
+    assert.equal(
       overrideSwitch(index).compareDocumentPosition(remove) &
         Node.DOCUMENT_POSITION_FOLLOWING,
+      Node.DOCUMENT_POSITION_FOLLOWING,
+    );
+    const help = within(row).getByText(
+      "Disabled overrides stay in the list but do not match models.",
+    );
+    assert.equal(actions.contains(help), false);
+    assert.equal(
+      actions.compareDocumentPosition(help) & Node.DOCUMENT_POSITION_FOLLOWING,
       Node.DOCUMENT_POSITION_FOLLOWING,
     );
   }

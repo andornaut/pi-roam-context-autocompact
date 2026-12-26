@@ -22,7 +22,7 @@ import {
   useMessages,
   ViewAgendaIcon,
 } from "@earendil-works/pi-roam/v1/web";
-import { Fragment, useId, useRef, useState } from "react";
+import { Fragment, type ReactNode, useId, useRef, useState } from "react";
 
 import {
   type CompactionSettings,
@@ -178,13 +178,15 @@ function TextField({
   );
 }
 
-/** One override's enable switch, committed on change rather than on blur. */
+/** One override's enable switch and optional action, committed on change rather than on blur. */
 function EnableSwitch({
+  action,
   checked,
   data,
   disabled,
   onChange,
 }: {
+  readonly action?: ReactNode;
   readonly checked: boolean;
   readonly data: Readonly<Record<`data-${string}`, string | undefined>>;
   readonly disabled: boolean;
@@ -195,7 +197,12 @@ function EnableSwitch({
   const labelId = `${id}-label`;
   return (
     <Field.Root>
-      <Stack direction="row" gap="small" align="center">
+      <Stack
+        direction="row"
+        gap="small"
+        align="center"
+        data-override-actions=""
+      >
         <Switch.Root
           id={id}
           aria-labelledby={labelId}
@@ -210,6 +217,7 @@ function EnableSwitch({
         <Field.Label id={labelId} htmlFor={id}>
           {t("enabledLabel")}
         </Field.Label>
+        {action}
       </Stack>
       <Field.Description>{t("enabledHelp")}</Field.Description>
     </Field.Root>
@@ -287,25 +295,27 @@ function OverrideFieldset({
           value={entry.blockingKiB}
         />
         <EnableSwitch
+          action={
+            <div>
+              <Button
+                type="button"
+                aria-label={t("removeOverrideAt", index + 1)}
+                data-commit-immediately=""
+                data-remove-override={index}
+                disabled={locked}
+                iconStart={<DeleteIcon />}
+                onClick={onRemove}
+                hierarchy="tertiary"
+              >
+                {t("removeOverride")}
+              </Button>
+            </div>
+          }
           checked={entry.enabled}
           data={{ "data-override-enabled": String(index) }}
           disabled={locked}
           onChange={onEnabled}
         />
-        <div>
-          <Button
-            type="button"
-            aria-label={t("removeOverrideAt", index + 1)}
-            data-commit-immediately=""
-            data-remove-override={index}
-            disabled={locked}
-            iconStart={<DeleteIcon />}
-            onClick={onRemove}
-            hierarchy="tertiary"
-          >
-            {t("removeOverride")}
-          </Button>
-        </div>
       </Stack>
     </Fieldset.Root>
   );
