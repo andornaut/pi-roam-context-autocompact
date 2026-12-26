@@ -1,22 +1,29 @@
 # Fixed-row internal removal evaluation runbook
 
-Status: UNAPPROVED CANDIDATE / evaluation only. This document does not authorize access to a real store, a service stop or start, a migration, a restore that replaces a store, deployment, installation, publication, a tag, a push, or a merge.
+Status: CONDITIONAL REAL-RUN CANDIDATE. Disposable-copy work is evaluation only. `--live-store` is permitted only for the exact real run after every expanded condition in this document is met and evidenced. Until then, no live-store use is authorized.
 
-The owner scope answer is: "Revise only the disposable-copy, none-history candidate and keep every execution hold (recommended)".
+The owner exact answer is: "Approve only after the expanded conditions below are met and evidenced; no further scope question if all pass (recommended)".
 
-The holds are explicit:
+This is conditional real-run approval, not immediate execution or unconditional execution approval. The agent coordinates and receives statuses and counts only; ansible-ctrl executes. The agent must not access a real, live, or worker store, stop or start a service, deploy, push, merge, publish, or tag.
 
-- ansible-ctrl must review the exact commit, file hashes, and commands, then rehearse only on a disposable copy. Official rehearsal remains pending.
-- Owner approval of the exact method is still required before any real execution.
-- Any `systemctl --user pi-roam.service stop/start` and `Restart=always` behavior requires separate explicit owner approval.
-- No real-store execution is authorized by this work.
-- ansible-ctrl's patched diagnostic run is not official artifact evidence. Only the exact reviewed artifacts and an official disposable-copy rehearsal can supply that evidence.
+## Attestation option semantics
 
-## Candidate scope
+Every CLI command and API call requires exactly one attestation. The CLI accepts `--disposable-copy` or `--live-store`, and rejects both flags, neither flag, and duplicate flags. Existing API callers that supply `disposableCopy: true` without a `liveStore` field remain valid. A live API caller supplies `disposableCopy: false` and `liveStore: true`.
 
-The candidate targets only the operator-supplied server SQLite store at `COPY_STORE`, which must be a disposable copy. It does not discover stores. The `--disposable-copy` flag is a mandatory operator attestation, not proof that a path is disposable. There is no live-store mode.
+| Attestation          | CLI flag            | Report `scope`                 | Authorized meaning                                                                  |
+| -------------------- | ------------------- | ------------------------------ | ----------------------------------------------------------------------------------- |
+| Disposable copy      | `--disposable-copy` | `disposable-server-store-only` | Evaluation on an operator-supplied disposable copy only                             |
+| Conditional live run | `--live-store`      | `live-server-store-only`       | Operator attestation for the exact real run only after every condition is evidenced |
 
-The candidate requires:
+Preflight, backup, verification, and restore reports state the actual attestation scope. Restore keeps its existing `restore-copy-verified` status. Migration results, postflight behavior, and rerun refusal are unchanged.
+
+`--live-store` is only an operator attestation. It is not proof of the path, backup, maintenance window, release, or owner conditions. It does not weaken any preflight, backup correspondence, full-address read, trigger refusal, transaction, revision predicate, integrity, rollback, postflight, or rerun check. No other option or override is added.
+
+## Candidate scope and fixed-row policy
+
+The candidate targets only the operator-supplied server SQLite store identified by `--store`. It does not discover stores. The selected attestation does not establish path provenance. Disposable-copy commands remain evaluation only. Live-store commands are restricted by the conditional checklist below.
+
+The candidate requires, identically for both attestation modes:
 
 - Exactly one old and one new thing, place, current document, and kind form, with exactly one revision per settings document. That revision must have kind `base` and is the current pair source.
 - A positive safe integer `document.revision` for each document, with the current base version equal to `document.version`. The evaluator does not hard-code revision 2 or 3. The synthetic real-shape fixture uses old revision 3 and new revision 2.
@@ -41,7 +48,7 @@ The fixtures and checks follow the local Pi Roam source:
 - Physical columns follow Chord's generator, including each JSON column's `$v` column and the table row's `$v` column.
 - Plugin-state `source` is a repository key, not a dotted plugin name. Old and new plugin identities are classified only from actual `boundary` entries shaped as `{ "plugin": ..., "version": ... }`; source text is reported but does not establish plugin identity.
 
-The old and new revision numbers are read from the reviewed documents and validated as positive safe integers. They are not compatibility constants. A real row with zero, two, or a non-base revision is outside this candidate and is refused.
+The old and new revision numbers are read from the reviewed documents and validated as positive safe integers. They are not compatibility constants. A row with zero, two, or a non-base revision is outside this candidate and is refused.
 
 ## Reference and reviewed-comparison boundaries
 
@@ -54,17 +61,68 @@ The reference inventory and the reviewed logical snapshot use explicit table and
 - Relevant outbox detection runs a SQL `LIKE` restriction on the allowlisted `writes` column and returns only `seq`. Outbox payloads are not returned or compared.
 - Reviewed schema objects are limited to the named tables and their indexes or triggers. Triggers on every mutated table are refused. Chord schema and `chord_meta` rows are compared for reviewed correspondence. No aggregate sequence maxima are read for allocation and no retirement sequence is allocated.
 
-Unrelated tables and columns are not compared. Plugin-state comparison covers only relevant source identifiers, not complete rows. The reviewed logical snapshot is not a complete store snapshot and does not prove unrelated-row preservation. The targeted reference allowlist is not the required whole-store reference inventory. Before any real execution, ansible-ctrl must separately classify every old and new reference in excluded tables and columns, and the owner must explicitly accept each reference that remains.
+Unrelated tables and columns are not compared. Plugin-state comparison covers only relevant source identifiers, not complete rows. The reviewed logical snapshot is not a complete store snapshot and does not prove unrelated-row preservation. The targeted reference allowlist is not the required whole-store reference inventory. Before any live-store use, ansible-ctrl must separately classify every old and new reference in excluded tables and columns, and the owner must explicitly accept each reference that remains.
 
-ansible-ctrl reported textual old and new references in Markdown revisions and plugin-state, control, sessions, workspaces, and requests records. Those references may remain and must not be deleted implicitly. They require whole-store classification and explicit owner acceptance before any real execution. The candidate does not classify or remove them.
+ansible-ctrl reported textual old and new references in Markdown revisions and plugin-state, control, sessions, workspaces, and requests records. Those references may remain and must not be deleted implicitly. They require whole-store classification and explicit owner acceptance before any live-store use. The candidate does not classify or remove them.
 
-A server-store backup alone is not enough. The backup command copies only the server SQLite store, and its correspondence check covers only the reviewed logical snapshot. Reviewed correspondence remains narrower than whole-store correspondence. This is not whole-store correspondence proof and not a whole-Pi backup. Whole-store or whole-Pi backup and rollback proof remains a separate owner prerequisite before any real execution. Database-wide `integrity_check` and `foreign_key_check` remain required, but they do not expand the reviewed comparison.
+A server-store backup alone is not enough. The backup command copies only the server SQLite store, and its correspondence check covers only the reviewed logical snapshot. Reviewed correspondence remains narrower than whole-store correspondence. This is not whole-store correspondence proof and not a whole-Pi backup. Whole-store or whole-Pi backup and rollback proof remains a separate owner prerequisite before any live-store use. Database-wide `integrity_check` and `foreign_key_check` remain required, but they do not expand the reviewed comparison.
 
-Postflight proves the reviewed survivor rows are unchanged and the old document, its one base, and the other targeted old rows are absent. It does not prove unrelated-row preservation or that old identities are absent from excluded tables, columns, plugin-state payloads, or other records.
+Postflight proves the reviewed survivor rows are unchanged and the old document, its one base, and the other targeted old rows are absent. It does not prove unrelated-row preservation or that old identities are absent from excluded tables, columns, plugin-state payloads, worker stores, or other records.
+
+## Official rehearsal evidence and limits
+
+Official disposable-copy rehearsal passed in message `6af784b3-4c67-4d21-8446-b7360361ec02`. It compared 77 tables and 1547 rows, found only the five intended row deletions, produced an identical restore, and refused a second migrate.
+
+That rehearsal has explicit limits:
+
+- It used an older 05:28 backup. Newer live rows require fresh evidence.
+- Worker stores were not checked.
+- It does not satisfy the fresh backup, fresh preflight, public verification, worker, runtime, or post-start conditions for this live-option revision.
+- Repeated official rehearsal is required for this live-option revision before any fresh real-run evidence is collected.
+
+The 05:28 backup is not sufficient. A patched diagnostic run is not official artifact evidence. Main must independently review and gate the exact live-option artifacts, integrate them, and arrange the repeated official rehearsal.
+
+## Conditional real-run checklist
+
+Every item requires objective recorded evidence. If any item is missing or fails, `--live-store` remains unauthorized. The owner selected the expanded conditional scope, including the listed leftover text and the direct-SQL procedure, subject to all conditions being evidenced.
+
+1. **Reviewed live-option artifacts and repeated rehearsal.** Record the exact live-option commit and all three file hashes, main's independent gate result, and a repeated official rehearsal on those exact artifacts. The rehearsal evidence must include table and row counts, only the five intended deletions, identical restore, and refused second migrate.
+2. **Named operator, public-API principal, release, and idle boundary.** Record the named operator, the named public-API principal, the exact release, and the idle maintenance boundary with its start, end, and objective idle evidence. Placeholders in this document are not evidence.
+3. **Idle stop and service configuration.** At the approved idle boundary, ansible-ctrl records the `systemctl --user pi-roam.service stop` action, the `Restart=always` configuration, and service statuses and counts. The agent receives statuses and counts only. The start action occurs only after successful postflight or the failure response below.
+4. **Fresh full backup and tool backup.** After the idle stop, ansible-ctrl creates a fresh full backup of `~/.local/share/pi/pis/default` in a new `0700` folder under `~/.local/state/pi-roam-migrations`, plus the tool server-store backup. Record the new folder mode, fresh timestamp, complete file manifest, file counts and hashes, source and backup identity, and distinct paths. The older 05:28 backup cannot satisfy this item.
+5. **Separate file-by-file restore proof.** Restore the fresh full backup to a separate new location and compare every file byte for byte, including any database sidecars present. Record the manifest comparison and restore counts. No restore may replace a store. The candidate `restore` command only creates a new distinct copy; any external recovery procedure is separate and must preserve this boundary.
+6. **Fresh preflight and public survivor verification.** Run fresh preflight on a copy of the fresh full backup and record `migrationAllowed: true`, the one-base `none` inventory, positive revisions, equal pair and name, integrity results, and the actual report scope. The named public-API principal must record the survivor pair and name comparison and the visible Settings count. A stale copy or the 05:28 backup is not evidence.
+7. **Whole-store reference classification and owner acceptance.** Record the classification of every old and new reference across the whole store, including the leftover text listed in message `6af784b3-4c67-4d21-8446-b7360361ec02`: Markdown revisions and plugin-state, control, sessions, workspaces, and requests records. Record counts and locations and the owner's explicit acceptance of each leftover reference. No reference may be deleted implicitly.
+8. **Direct-SQL procedure acceptance.** Record the owner's explicit acceptance of direct SQL without Chord outbox replication and of the exact direct-SQL procedure. This acceptance does not replace the post-start runtime, worker, outbox, or retirement-job checks.
+9. **Approved live-option migrate and postflight.** Only after items 1 through 8 are evidenced may ansible-ctrl execute the exact reviewed live-option migrate with `--live-store` and the fresh tool backup. Record the `live-server-store-only` report scope, the five intended deletions, backup correspondence, transaction and revision-predicate checks, integrity and foreign-key results, postflight counts, and refused rerun. The agent does not execute the migration.
+10. **Start and expanded verification.** After successful postflight, ansible-ctrl performs the approved `systemctl --user pi-roam.service start` action with `Restart=always` and records objective evidence for all of the following:
+    - Old-row absence in the server store and every worker store.
+    - Unchanged new threshold pair and display name.
+    - Exactly one visible Settings thing.
+    - Central Plugin settings discovery.
+    - The loaded plugin and workers, with every worker store checked.
+    - Relevant outbox rows and retirement jobs, including their counts and completion state.
+    - The exact running source revision matching the reviewed live-option release.
+
+A normal start alone does not prove cache invalidation, central discovery, worker state, or retirement-job completion. Each item requires its own recorded check.
+
+### Failure response
+
+Any failure requires stop, restore of the fresh full backup, start, and verification. ansible-ctrl must use the separately approved full-backup recovery procedure and record the file-by-file restore evidence. No restore may replace a store through the candidate `restore` command. Do not retry the migration automatically.
+
+## Required sequence
+
+1. Repeated rehearsal and the named release come first.
+2. The idle stop and fresh backup and rollback proof come next.
+3. Fresh preflight and public survivor verification follow.
+4. Only then may the approved live-option migrate and postflight occur.
+5. Start and the expanded verification come last.
+
+The agent coordinates and receives statuses and counts only; ansible-ctrl executes every real-run action. No restore may replace a store through this candidate.
 
 ## Operator placeholders
 
-Use a separate operator shell. Replace every placeholder with an operator-supplied value. Keep all paths distinct. `BACKUP_FILE` and `RESTORED_COPY` must not exist before their respective commands.
+Use a separate operator shell for the evaluation procedure. Replace every placeholder with an operator-supplied value. Keep all paths distinct. `BACKUP_FILE` and `RESTORED_COPY` must not exist before their respective commands.
 
 ```bash
 SCRIPT=docs/evaluate-fixed-row-removal.ts
@@ -76,7 +134,7 @@ NEW_THING_ID=OPERATOR_SUPPLIED_NEW_THING_UUID
 ROOT_WORKSPACE_ID=OPERATOR_SUPPLIED_ROOT_WORKSPACE_UUID
 ```
 
-Run each command separately and stop on any error or unexpected report. The commands print status and reviewed metadata, not store rows.
+Run each command separately and stop on any error or unexpected report. The commands print status and reviewed metadata, not store rows. These commands use `--disposable-copy` and are evaluation only. Do not substitute `--live-store` until every conditional checklist item is evidenced and ansible-ctrl is executing the approved real run.
 
 ## Disposable-copy rehearsal
 
@@ -91,7 +149,7 @@ node "$SCRIPT" preflight \
   --disposable-copy
 ```
 
-Require `migrationAllowed: true`, empty `differences`, both rows fixed, `history: "none"`, one base revision per row, positive document revisions, and the expected reviewed inventory. If `differences` contains `name` or `pair`, stop. Owner choices and any public configure or rename step are separate later approvals.
+Require `migrationAllowed: true`, `scope: "disposable-server-store-only"`, empty `differences`, both rows fixed, `history: "none"`, one base revision per row, positive document revisions, and the expected reviewed inventory. If `differences` contains `name` or `pair`, stop. Owner choices and any public configure or rename step are separate later approvals.
 
 ### 2. Create the server-store-only backup
 
@@ -127,7 +185,7 @@ node "$SCRIPT" verify-backup-pair \
   --disposable-copy
 ```
 
-Both commands require the explicit store path and identities. The first verifies the backup's preflight, integrity, and foreign keys. The second also verifies the source and exact reviewed source/backup correspondence. Do not migrate a missing, stale, unrelated, or reviewed-mismatched backup. These checks do not replace separate whole-store verification.
+Both commands require the explicit store path, identities, and exactly one attestation. The first verifies the backup's preflight, integrity, and foreign keys. The second also verifies the source and exact reviewed source/backup correspondence. Do not migrate a missing, stale, unrelated, or reviewed-mismatched backup. These checks do not replace separate whole-store verification.
 
 ### 4. Migrate only the disposable copy
 
@@ -181,7 +239,7 @@ node "$SCRIPT" preflight \
   --disposable-copy
 ```
 
-`restore` opens the store and backup read-only, creates a new distinct restored copy from the backup, and verifies its preflight, integrity, foreign keys, and reviewed backup correspondence. It does not replace, rename, quarantine, or delete any store. It is not whole-store restore proof. Replacing a store, handling SQLite sidecars, or restoring runtime state requires a separate explicitly approved procedure.
+`restore` opens the store and backup read-only, creates a new distinct restored copy from the backup, and verifies its preflight, integrity, foreign keys, reviewed backup correspondence, and actual attestation scope. It does not replace, rename, quarantine, or delete any store. No restore may replace a store through this command. It is not whole-store restore proof. Replacing a store, handling SQLite sidecars, or restoring runtime state requires a separate explicitly approved procedure.
 
 ## Evidence boundary
 
@@ -189,10 +247,12 @@ The committed tests use synthetic UUIDs, numeric document IDs, and temporary SQL
 
 Authorizer and SQL-shape regressions deny an unrelated sentinel read and check targeted document, revision, plugin-state, and outbox queries, including same-key different-owner collisions. The evaluator itself uses reviewed logical snapshots, not test-only full snapshots.
 
+Synthetic `liveStore` option-wiring tests use temporary fixtures only to prove flag and API validation, actual report scopes, identical migration results and snapshots, postflight, rerun refusal, and restore behavior. They are not real-store evidence and do not satisfy any conditional real-run checklist item.
+
 The public `kindServer` check is synthetic non-fixed evidence that the current plugin does not reseed a removed old kind through public removal. It is not fixed-row SQL evidence or deployed proof.
 
-Main separately verified deployed-source evidence at revision `01926a4585b981fc0da5bb95ec07d9903a7803a3`: `plugin.ts` declares only `andornaut.context-autocompact`, runtime files register no old kind, and the loaded plugin list contains only the new plugin. A working-tree test alone does not prove that deployed behavior. The post-start old-row check remains unexecuted and separately gated.
+Main separately verified historical deployed-source evidence at revision `01926a4585b981fc0da5bb95ec07d9903a7803a3`: `plugin.ts` declares only `andornaut.context-autocompact`, runtime files register no old kind, and the loaded plugin list contains only the new plugin. A working-tree test alone does not prove deployed behavior or satisfy the live-option running-revision check. The post-start old-row check remains unexecuted until the conditional procedure reaches that step.
 
-Direct disposable-copy SQL provides no Chord commit or outbox replication evidence. A normal start does not prove worker or other-host cache invalidation, central Settings discovery, or retirement-job completion. Separate runtime and outbox approval remains required, and this candidate does not supply or approve that procedure.
+Direct disposable-copy or conditionally approved live SQL provides no Chord commit or outbox replication evidence. Explicit owner acceptance of the direct-SQL procedure is required and does not replace runtime or outbox verification. A normal start alone does not prove worker or other-host cache invalidation, central Settings discovery, worker state, or retirement-job completion.
 
-The targeted reference allowlist is not a whole-store reference inventory. The textual references reported by ansible-ctrl still require whole-store classification and explicit owner acceptance. Main must record the exact-revision container results separately. ansible-ctrl must independently review and rehearse the exact artifacts; the patched diagnostic run is not official artifact evidence, and official rehearsal remains pending. No synthetic result, rehearsal, or review recorded here approves real execution.
+The targeted reference allowlist is not a whole-store reference inventory. The textual references reported by ansible-ctrl still require whole-store classification and explicit owner acceptance. Main must record the exact-revision container results separately. Repeated official rehearsal of the exact live-option artifacts remains required. No synthetic result, older rehearsal, review, or conditional approval recorded here authorizes immediate real execution.

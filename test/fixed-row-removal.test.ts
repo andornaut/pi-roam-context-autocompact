@@ -778,6 +778,18 @@ function backupOptions(paths: Paths): BackupOptions {
   return { ...evaluationOptions(paths.store), backup: paths.backup };
 }
 
+function liveEvaluationOptions(store: string): EvaluationOptions {
+  return {
+    ...evaluationOptions(store),
+    disposableCopy: false,
+    liveStore: true,
+  };
+}
+
+function liveBackupOptions(paths: Paths): BackupOptions {
+  return { ...liveEvaluationOptions(paths.store), backup: paths.backup };
+}
+
 function assertPreflightRefusal(paths: Paths, expected: RegExp): void {
   const before = syntheticSnapshot(paths.store);
   assert.throws(() => preflightStore(evaluationOptions(paths.store)), expected);
@@ -1487,6 +1499,7 @@ it("proves backup restoration on a separate disposable copy without replacing th
     restored: paths.restored,
   });
   assert.equal(result.status, "restore-copy-verified");
+  assert.equal(result.scope, "disposable-server-store-only");
   assert.deepEqual(syntheticSnapshot(paths.restored), original);
   assert.deepEqual(syntheticSnapshot(paths.store), migrated);
   assert.deepEqual(syntheticSnapshot(paths.backup), original);
@@ -1502,6 +1515,60 @@ it("proves backup restoration on a separate disposable copy without replacing th
     restoreCopy({ ...backupOptions(paths), restored: paths.restored }),
     /restored copy already exists/,
   );
+});
+
+// Synthetic option-wiring evidence only on temporary fixtures. This is not real-store evidence.
+it("synthetic liveStore wiring preserves migration and reports live scope", async (t) => {
+  const disposable = await scratch(t);
+  const live = await scratch(t);
+  assert.equal(
+    preflightStore(liveEvaluationOptions(live.store)).scope,
+    "live-server-store-only",
+  );
+  const disposableCreated = await createBackup(backupOptions(disposable));
+  const liveCreated = await createBackup(liveBackupOptions(live));
+  assert.equal(disposableCreated.scope, "disposable-server-store-only");
+  assert.equal(liveCreated.scope, "live-server-store-only");
+  assert.equal(
+    verifyBackup(liveBackupOptions(live)).scope,
+    "live-server-store-only",
+  );
+  assert.equal(
+    verifyBackupPair(liveBackupOptions(live)).scope,
+    "live-server-store-only",
+  );
+  const disposableResult = migrateStore(backupOptions(disposable));
+  const liveResult = migrateStore(liveBackupOptions(live));
+  assert.deepEqual(liveResult, disposableResult);
+  assert.deepEqual(
+    syntheticSnapshot(live.store),
+    syntheticSnapshot(disposable.store),
+  );
+  assert.deepEqual(
+    syntheticSnapshot(live.backup),
+    syntheticSnapshot(disposable.backup),
+  );
+  assert.equal(
+    postflightStore(liveBackupOptions(live)).status,
+    "postflight-ok",
+  );
+  const migrated = syntheticSnapshot(live.store);
+  assert.throws(
+    () => migrateStore(liveBackupOptions(live)),
+    /expected exactly one old thing/,
+  );
+  assert.deepEqual(syntheticSnapshot(live.store), migrated);
+  const restored = await restoreCopy({
+    ...liveBackupOptions(live),
+    restored: live.restored,
+  });
+  assert.equal(restored.scope, "live-server-store-only");
+  assert.equal(restored.status, "restore-copy-verified");
+  assert.deepEqual(
+    syntheticSnapshot(live.restored),
+    syntheticSnapshot(live.backup),
+  );
+  assert.deepEqual(syntheticSnapshot(live.store), migrated);
 });
 
 it("postflight refuses survivor tampering without repairing it", async (t) => {
@@ -1721,7 +1788,7 @@ it("refuses wildcard-like identities before any database read", async (t) => {
   }
 });
 
-it("CLI requires explicit paths, identities, and disposable-copy attestation on every command", () => {
+it("CLI requires exactly one attestation on every command", () => {
   const common = [
     "--store",
     "disposable.sqlite",
@@ -1731,9 +1798,8 @@ it("CLI requires explicit paths, identities, and disposable-copy attestation on 
     NEW_ID,
     "--root-workspace",
     ROOT_WORKSPACE,
-    "--disposable-copy",
   ];
-  for (const command of [
+  const commands = [
     "preflight",
     "backup",
     "verify-backup",
@@ -1741,34 +1807,60 @@ it("CLI requires explicit paths, identities, and disposable-copy attestation on 
     "migrate",
     "postflight",
     "restore",
-  ]) {
-    const args = [command, ...common];
-    if (command !== "preflight") {
-      args.push("--backup", "backup.sqlite");
+  ] as const;
+  for (const [flag, disposableCopy, liveStore] of [
+    ["--disposable-copy", true, false],
+    ["--live-store", false, true],
+  ] as const) {
+    for (const command of commands) {
+      const args = [command, ...common, flag];
+      if (command !== "preflight") {
+        args.push("--backup", "backup.sqlite");
+      }
+      if (command === "restore") {
+        args.push("--restored", "restored.sqlite");
+      }
+      const request = parseCommandLine(args);
+      assert.equal(request.command, command);
+      assert.equal(request.options.disposableCopy, disposableCopy);
+      assert.equal(request.options.liveStore, liveStore);
     }
-    if (command === "restore") {
-      args.push("--restored", "restored.sqlite");
-    }
-    assert.equal(parseCommandLine(args).command, command);
   }
+  assert.throws(() => parseCommandLine([]), /--live-store/);
   assert.throws(
-    () => parseCommandLine(["preflight", ...common.slice(2)]),
+    () =>
+      parseCommandLine(["preflight", ...common.slice(2), "--disposable-copy"]),
     /usage:/,
   );
+  assert.throws(() => parseCommandLine(["preflight", ...common]), /usage:/);
   assert.throws(
     () =>
       parseCommandLine([
         "preflight",
-        ...common.filter((value) => value !== "--disposable-copy"),
+        ...common,
+        "--disposable-copy",
+        "--live-store",
       ]),
     /usage:/,
   );
+  for (const flag of ["--disposable-copy", "--live-store"] as const) {
+    assert.throws(
+      () => parseCommandLine(["preflight", ...common, flag, flag]),
+      new RegExp(`duplicate ${flag}`),
+    );
+  }
+  const missing = evaluationOptions("missing.sqlite");
+  assert.throws(
+    () => preflightStore({ ...missing, disposableCopy: false }),
+    /exactly one attestation/,
+  );
+  assert.throws(
+    () => preflightStore({ ...missing, liveStore: true }),
+    /mutually exclusive/,
+  );
   assert.throws(
     () =>
-      preflightStore({
-        ...evaluationOptions("missing.sqlite"),
-        disposableCopy: false,
-      }),
-    /disposable-copy attestation/,
+      preflightStore({ ...missing, disposableCopy: false, liveStore: false }),
+    /exactly one attestation/,
   );
 });

@@ -1,4 +1,4 @@
-// Evaluation-only fixed-row internal removal for operator-supplied disposable SQLite copies.
+// Fixed-row internal removal for operator-attested SQLite stores.
 // Reads are limited to targeted rows, explicit columns, and reviewed metadata. This is not a public Context tool.
 import { existsSync } from "node:fs";
 import { resolve } from "node:path";
@@ -199,12 +199,15 @@ type MutableReviewedSnapshot = {
     : ReviewedSnapshot[Key];
 };
 export type HistoryMode = "none";
+export type AttestationScope =
+  "disposable-server-store-only" | "live-server-store-only";
 export type ThresholdPair = {
   readonly backgroundKiB: number;
   readonly blockingKiB: number;
 };
 export type EvaluationOptions = {
   readonly disposableCopy: boolean;
+  readonly liveStore?: boolean;
   readonly newThing: string;
   readonly oldThing: string;
   readonly rootWorkspace: string;
@@ -245,7 +248,7 @@ export type PreflightReport = {
   readonly new: ChainReport;
   readonly old: ChainReport;
   readonly referenceInventory: "targeted-column-allowlist";
-  readonly scope: "disposable-server-store-only";
+  readonly scope: AttestationScope;
   readonly status: "preflight-ok";
 };
 type Needle = {
@@ -272,6 +275,7 @@ type Plan = {
   readonly new: ChainState;
   readonly old: ChainState;
   readonly reviewed: ReviewedSnapshot;
+  readonly scope: AttestationScope;
 };
 export type CliRequest =
   | { readonly command: "preflight"; readonly options: EvaluationOptions }
@@ -351,8 +355,17 @@ function assertUuid(value: string, label: string): void {
 }
 
 function assertOptions(options: EvaluationOptions): void {
-  if (options.disposableCopy !== true) {
-    throw new Error("an explicit disposable-copy attestation is required");
+  const disposableCopy = options.disposableCopy === true;
+  const liveStore = options.liveStore === true;
+  if (disposableCopy && liveStore) {
+    throw new Error(
+      "disposable-copy and live-store attestations are mutually exclusive",
+    );
+  }
+  if (!disposableCopy && !liveStore) {
+    throw new Error(
+      "exactly one attestation is required: an explicit disposable-copy attestation or live-store attestation",
+    );
   }
   if (
     !options.store ||
@@ -370,6 +383,12 @@ function assertOptions(options: EvaluationOptions): void {
   if (options.oldThing === options.newThing) {
     throw new Error("old and new thing IDs must differ");
   }
+}
+
+function attestationScope(options: EvaluationOptions): AttestationScope {
+  return options.liveStore === true
+    ? "live-server-store-only"
+    : "disposable-server-store-only";
 }
 
 function existingPath(path: string, label: string): string {
@@ -1221,6 +1240,7 @@ function readPlan(db: DatabaseSync, options: EvaluationOptions): Plan {
     new: current,
     old,
     reviewed,
+    scope: attestationScope(options),
   };
 }
 
@@ -1246,7 +1266,7 @@ function publicPreflight(plan: Plan): PreflightReport {
     new: publicChain(plan.new),
     old: publicChain(plan.old),
     referenceInventory: "targeted-column-allowlist",
-    scope: "disposable-server-store-only",
+    scope: plan.scope,
     status: "preflight-ok",
   };
 }
@@ -1622,7 +1642,7 @@ export function postflightStore(options: BackupOptions): {
 }
 
 export async function restoreCopy(options: RestoreOptions): Promise<{
-  readonly scope: "disposable-server-store-only";
+  readonly scope: AttestationScope;
   readonly status: "restore-copy-verified";
 }> {
   assertOptions(options);
@@ -1656,16 +1676,17 @@ export async function restoreCopy(options: RestoreOptions): Promise<{
     store.close();
   }
   return {
-    scope: "disposable-server-store-only",
+    scope: attestationScope(options),
     status: "restore-copy-verified",
   };
 }
 
 const USAGE = `usage:
-  node docs/evaluate-fixed-row-removal.ts COMMAND --store COPY --old-thing OLD --new-thing NEW
-    --root-workspace ROOT --disposable-copy [--backup BACKUP] [--restored RESTORED]
+  node docs/evaluate-fixed-row-removal.ts COMMAND --store STORE --old-thing OLD --new-thing NEW
+    --root-workspace ROOT (--disposable-copy | --live-store) [--backup BACKUP] [--restored RESTORED]
   COMMAND is preflight, backup, verify-backup, verify-backup-pair, migrate, postflight, or restore.
-  preflight omits --backup. restore requires --backup and --restored. Other commands require --backup.`;
+  Exactly one attestation flag is required. preflight omits --backup. restore requires --backup and --restored.
+  Other commands require --backup.`;
 
 export function parseCommandLine(args: readonly string[]): CliRequest {
   const [command, ...rest] = args;
@@ -1683,6 +1704,7 @@ export function parseCommandLine(args: readonly string[]): CliRequest {
   }
   const values = new Map<string, string>();
   let disposableCopy = false;
+  let liveStore = false;
   for (let index = 0; index < rest.length; index += 1) {
     const argument = rest[index]!;
     if (argument === "--disposable-copy") {
@@ -1690,6 +1712,13 @@ export function parseCommandLine(args: readonly string[]): CliRequest {
         throw new Error("duplicate --disposable-copy");
       }
       disposableCopy = true;
+      continue;
+    }
+    if (argument === "--live-store") {
+      if (liveStore) {
+        throw new Error("duplicate --live-store");
+      }
+      liveStore = true;
       continue;
     }
     const names: Readonly<Record<string, string>> = {
@@ -1712,11 +1741,15 @@ export function parseCommandLine(args: readonly string[]): CliRequest {
     index += 1;
   }
   const required = ["store", "oldThing", "newThing", "rootWorkspace"];
-  if (!disposableCopy || required.some((name) => !values.has(name))) {
+  if (
+    disposableCopy === liveStore ||
+    required.some((name) => !values.has(name))
+  ) {
     throw new Error(USAGE);
   }
   const base: EvaluationOptions = {
     disposableCopy,
+    liveStore,
     newThing: values.get("newThing")!,
     oldThing: values.get("oldThing")!,
     rootWorkspace: values.get("rootWorkspace")!,
