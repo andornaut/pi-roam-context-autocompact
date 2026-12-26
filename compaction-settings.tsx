@@ -173,7 +173,7 @@ function keyedOverrides(entries: readonly DraftOverride[]) {
 function usePreviewOverrides(overrides: readonly DraftOverride[]) {
   const patternKey = JSON.stringify(overrides.map(({ pattern }) => pattern));
   const structureKey = JSON.stringify(
-    overrides.map(({ enabled, backgroundKiB, blockingKiB }) => ({
+    overrides.map(({ backgroundKiB, blockingKiB, enabled }) => ({
       enabled,
       backgroundKiB,
       blockingKiB,
@@ -193,7 +193,7 @@ function usePreviewOverrides(overrides: readonly DraftOverride[]) {
       settled.patternKey === patternKey &&
       settled.structureKey === structureKey
     ) {
-      return;
+      return undefined;
     }
     const structureChanged = settled.structureKey !== structureKey;
     const timer = setTimeout(
