@@ -43,9 +43,7 @@ import {
   DEFAULT_COMPACTION_SETTINGS,
 } from "../contract.ts";
 // The testing register loads the provider's actual TypeScript remote declaration from node_modules.
-import {
-  ModelProviderModels,
-} from "../node_modules/@earendil-works/pi-roam/plugins/providers/own.ts";
+import { ModelProviderModels } from "../node_modules/@earendil-works/pi-roam/plugins/providers/own.ts";
 import { piRoamContextAutocompactPlugin } from "../plugin.ts";
 import web from "../web.tsx";
 

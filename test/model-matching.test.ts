@@ -92,7 +92,10 @@ it("compiles only enabled valid rules and preserves their draft indexes", () => 
     override("invalid-pair", true, 1024, 512),
     override("second"),
   ]);
-  assert.deepEqual(rules.map(({ index }) => index), [0, 5]);
+  assert.deepEqual(
+    rules.map(({ index }) => index),
+    [0, 5],
+  );
   assert.equal(firstMatchingOverride(model("first second"), rules)?.index, 0);
 });
 
@@ -108,16 +111,14 @@ it("separates raw matches from applied matches and identifies earlier winners", 
     override("mistral|friendly"),
   ]);
 
-  assert.deepEqual(results.map(({ raw }) => ids(raw)), [
-    ["Mistral-5"],
-    ["other"],
-    ["Mistral-5", "other"],
-  ]);
-  assert.deepEqual(results.map(({ applied }) => ids(applied)), [
-    ["Mistral-5"],
-    ["other"],
-    [],
-  ]);
+  assert.deepEqual(
+    results.map(({ raw }) => ids(raw)),
+    [["Mistral-5"], ["other"], ["Mistral-5", "other"]],
+  );
+  assert.deepEqual(
+    results.map(({ applied }) => ids(applied)),
+    [["Mistral-5"], ["other"], []],
+  );
   assert.deepEqual(
     results[2]?.shadowed.map(({ earlierOverride, model: matched }) => ({
       id: matched.id,

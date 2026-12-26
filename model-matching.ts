@@ -36,11 +36,7 @@ export type CompiledModelOverride = CatalogOverride & {
 
 /** Why a draft rule has no effective applied models, or that it is ready to apply. */
 export type OverrideMatchKind =
-  | "blank"
-  | "invalid-pattern"
-  | "invalid-thresholds"
-  | "disabled"
-  | "ready";
+  "blank" | "invalid-pattern" | "invalid-thresholds" | "disabled" | "ready";
 
 /** One raw match hidden by an earlier enabled, valid rule. */
 export type ShadowedModel<T> = {
