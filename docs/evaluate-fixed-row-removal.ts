@@ -1,5 +1,5 @@
 // Evaluation-only fixed-row internal removal for operator-supplied disposable SQLite copies.
-// This is not a public Context tool and does not discover stores or approve real-store execution.
+// Reads are limited to targeted rows, explicit columns, and reviewed metadata. This is not a public Context tool.
 import { existsSync } from "node:fs";
 import { resolve } from "node:path";
 import {
@@ -23,62 +23,171 @@ const KIND_FORMS = "pi.things.store:pi.things.kind-forms";
 const ROLES = "pi.things.store:pi.things.roles";
 const PLUGIN_STATE = "pi.plugin-state.store:pi.plugin-state.source-records";
 const HISTORIES = ["none", "latest", "rewindable"] as const;
+const RUNGS = ["viewer", "participant", "editor", "admin"] as const;
 const SUPPORTED_CHORD_SCHEMA = 4;
 
+const THING_COLUMNS = [
+  "thing",
+  "kind",
+  "name",
+  "view",
+  "madeBy",
+  "madeBy$v",
+  "madeByKey",
+  "madeAt",
+  "fixed",
+  "touchedAt",
+  "attention",
+  "summary",
+  "summary$v",
+  "summaryVersion",
+  "archivedAt",
+  "keptBy",
+  "keptLayer",
+  "keptFile",
+  "runsState",
+  "runs",
+  "runs$v",
+  "runsMark",
+  "$v",
+] as const;
+const PLACE_COLUMNS = [
+  "thing",
+  "workspace",
+  "kind",
+  "archivedAt",
+  "$v",
+] as const;
+const FORM_COLUMNS = [
+  "kind",
+  "version",
+  "fingerprint",
+  "ticks",
+  "ticks$v",
+  "$v",
+] as const;
+const DOCUMENT_COLUMNS = [
+  "id",
+  "owner",
+  "namespace",
+  "kind",
+  "key",
+  "history",
+  "created_at",
+  "retired_at",
+  "meta",
+  "revision",
+  "version",
+  "fingerprint",
+  "host",
+] as const;
+const REVISION_COLUMNS = [
+  "document_id",
+  "seq",
+  "kind",
+  "version",
+  "content",
+] as const;
+const ROLE_COLUMNS = [
+  "at",
+  "partyKey",
+  "party",
+  "party$v",
+  "role",
+  "extras",
+  "extras$v",
+  "source",
+  "source$v",
+  "sourceKey",
+  "by",
+  "by$v",
+  "byKey",
+  "archivedAt",
+  "$v",
+] as const;
+const ROLE_REFERENCE_COLUMNS = [
+  "at",
+  "partyKey",
+  "sourceKey",
+  "byKey",
+] as const;
+const PLUGIN_STATE_COLUMNS = [
+  "source",
+  "layer",
+  "request",
+  "revision",
+  "runningRequest",
+  "runningKind",
+  "runningNpmName",
+  "runningVersion",
+  "runningUrl",
+  "runningRefKind",
+  "runningRefName",
+  "runningCommit",
+  "runningPath",
+  "copy",
+  "targetKind",
+  "targetNpmName",
+  "targetVersion",
+  "targetUrl",
+  "targetRefKind",
+  "targetRefName",
+  "targetCommit",
+  "targetPath",
+  "targetCopy",
+  "pending",
+  "pendingWhy",
+  "failedRequest",
+  "failedWhy",
+  "publishedAt",
+  "boundary",
+  "boundary$v",
+  "$v",
+] as const;
+const PLUGIN_STATE_REFERENCE_COLUMNS = ["source", "boundary"] as const;
+
 const REQUIRED_COLUMNS: Readonly<Record<string, readonly string[]>> = {
-  chord_documents: [
-    "id",
-    "owner",
-    "namespace",
-    "kind",
-    "key",
-    "history",
-    "created_at",
-    "retired_at",
-    "meta",
-    "revision",
-    "version",
-    "fingerprint",
-    "host",
-  ],
+  chord_documents: DOCUMENT_COLUMNS,
   chord_meta: ["singleton", "last_seq", "next_id", "outbox", "outbox_floor"],
   chord_outbox: ["seq", "format", "next_id", "writes"],
-  chord_revisions: ["document_id", "seq", "kind", "version", "content"],
+  chord_revisions: REVISION_COLUMNS,
   chord_store_schema: ["singleton", "version"],
   chord_tables: ["name", "definition"],
-  [KIND_FORMS]: ["kind", "version", "fingerprint", "ticks", "ticks$v", "$v"],
-  [PLACES]: ["thing", "workspace", "kind", "archivedAt", "$v"],
-  [THINGS]: [
-    "thing",
-    "kind",
-    "name",
-    "view",
-    "madeBy",
-    "madeBy$v",
-    "madeByKey",
-    "madeAt",
-    "fixed",
-    "touchedAt",
-    "attention",
-    "summary",
-    "summary$v",
-    "summaryVersion",
-    "archivedAt",
-    "keptBy",
-    "keptLayer",
-    "keptFile",
-    "runsState",
-    "runs",
-    "runs$v",
-    "runsMark",
-    "$v",
-  ],
+  [KIND_FORMS]: FORM_COLUMNS,
+  [PLACES]: PLACE_COLUMNS,
+  [THINGS]: THING_COLUMNS,
 };
+const OPTIONAL_COLUMNS: Readonly<Record<string, readonly string[]>> = {
+  [PLUGIN_STATE]: PLUGIN_STATE_COLUMNS,
+  [ROLES]: ROLE_COLUMNS,
+};
+const REVIEWED_TABLES = [
+  ...Object.keys(REQUIRED_COLUMNS),
+  ...Object.keys(OPTIONAL_COLUMNS),
+];
 
 type Row = Record<string, SQLOutputValue>;
-type Snapshot = {
+type ReviewedSnapshot = {
+  readonly chordMeta: readonly Row[];
+  readonly chordSchema: readonly Row[];
+  readonly chordTableReferences: readonly Row[];
+  readonly columns: Readonly<Record<string, readonly string[]>>;
+  readonly documents: readonly Row[];
+  readonly kindForms: readonly Row[];
+  readonly outboxReferences: readonly Row[];
+  readonly places: readonly Row[];
+  readonly pluginStateSources: readonly Row[];
+  readonly revisions: readonly Row[];
+  readonly roleReferences: readonly Row[];
   readonly schema: readonly Row[];
-  readonly tables: Readonly<Record<string, readonly Row[]>>;
+  readonly things: readonly Row[];
+};
+type MutableReviewedSnapshot = {
+  -readonly [
+    Key in keyof ReviewedSnapshot
+  ]: ReviewedSnapshot[Key] extends readonly Row[]
+    ? Row[]
+    : ReviewedSnapshot[Key];
 };
 export type HistoryMode = (typeof HISTORIES)[number];
 export type ThresholdPair = {
@@ -110,22 +219,23 @@ export type ChainReport = {
 };
 export type ReferenceTableReport = {
   readonly columns: readonly string[];
-  readonly rows: number;
+  readonly reviewedRows: number;
 };
 export type PreflightReport = {
+  readonly comparison: "reviewed-logical-snapshot";
   readonly differences: readonly ("name" | "pair")[];
   readonly inventory: {
-    readonly chordTables: number;
-    readonly documents: 2;
-    readonly kindForms: 2;
+    readonly chordTableReferences: number;
+    readonly documents: number;
+    readonly kindForms: number;
     readonly optionalReferences: Readonly<Record<string, ReferenceTableReport>>;
-    readonly revisions: 4;
-    readonly things: 2;
+    readonly revisions: number;
+    readonly things: number;
   };
   readonly migrationAllowed: boolean;
   readonly new: ChainReport;
   readonly old: ChainReport;
-  readonly referenceInventory: "explicit-allowlist";
+  readonly referenceInventory: "targeted-column-allowlist";
   readonly scope: "disposable-server-store-only";
   readonly status: "preflight-ok";
 };
@@ -134,12 +244,7 @@ type Needle = {
   readonly kind: "newPlugin" | "newThing" | "oldPlugin" | "oldThing";
   readonly label: string;
 };
-type ReferenceContext = {
-  readonly column: string;
-  readonly needle: Needle;
-  readonly row: Row;
-};
-type ReferenceAllowed = (context: ReferenceContext) => boolean;
+type Phase = "after" | "before";
 type ChainState = {
   readonly document: Row;
   readonly documentId: number;
@@ -157,6 +262,7 @@ type Plan = {
   readonly inventory: PreflightReport["inventory"];
   readonly new: ChainState;
   readonly old: ChainState;
+  readonly reviewed: ReviewedSnapshot;
 };
 export type CliRequest =
   | { readonly command: "preflight"; readonly options: EvaluationOptions }
@@ -172,6 +278,8 @@ export type CliRequest =
   | { readonly command: "restore"; readonly options: RestoreOptions };
 
 const quote = (name: string): string => `"${name.replaceAll('"', '""')}"`;
+const columnList = (columns: readonly string[]): string =>
+  columns.map(quote).join(", ");
 const rows = (
   db: DatabaseSync,
   sql: string,
@@ -186,6 +294,18 @@ const one = (
   const found = db.prepare(sql).get(...params) as Row | undefined;
   return found === undefined ? undefined : { ...found };
 };
+const selectRows = (
+  db: DatabaseSync,
+  table: string,
+  columns: readonly string[],
+  clause = "",
+  params: readonly SQLOutputValue[] = [],
+): Row[] =>
+  rows(
+    db,
+    `SELECT ${columnList(columns)} FROM ${quote(table)}${clause === "" ? "" : ` ${clause}`}`,
+    ...params,
+  );
 const text = (value: SQLOutputValue | undefined, field: string): string => {
   if (typeof value !== "string") {
     throw new Error(`${field} is not text`);
@@ -206,6 +326,9 @@ const byJson = (left: Row, right: Row): number => {
   const b = JSON.stringify(right) ?? "";
   return a < b ? -1 : a > b ? 1 : 0;
 };
+const like = (value: string): string => `%${value}%`;
+const placeholders = (values: readonly unknown[]): string =>
+  values.map(() => "?").join(", ");
 
 function assertOptions(options: EvaluationOptions): void {
   if (options.disposableCopy !== true) {
@@ -244,27 +367,29 @@ function openReadOnly(path: string, label: string): DatabaseSync {
   return new DatabaseSync(existingPath(path, label), { readOnly: true });
 }
 
+function tableColumns(db: DatabaseSync, table: string): string[] {
+  return rows(db, `PRAGMA table_info(${quote(table)})`).map((column) =>
+    text(column.name, `${table} column name`),
+  );
+}
+
 function requireColumns(
   db: DatabaseSync,
   table: string,
   required: readonly string[],
-  exact: boolean,
 ): string[] {
-  const columns = rows(db, `PRAGMA table_info(${quote(table)})`);
-  if (columns.length === 0) {
+  const names = tableColumns(db, table);
+  if (names.length === 0) {
     throw new Error(`missing required table: ${table}`);
   }
-  const names = columns.map((column) =>
-    text(column.name, `${table} column name`),
-  );
   const expected = new Set(required);
   const actual = new Set(names);
   const missing = required.filter((name) => !actual.has(name));
-  const unexpected = exact ? names.filter((name) => !expected.has(name)) : [];
+  const unexpected = names.filter((name) => !expected.has(name));
   if (
     missing.length > 0 ||
     unexpected.length > 0 ||
-    (exact && names.length !== required.length)
+    names.length !== required.length
   ) {
     throw new Error(
       `${table}: schema mismatch; missing=${missing.join(",") || "none"}; ` +
@@ -272,13 +397,6 @@ function requireColumns(
     );
   }
   return names;
-}
-
-function tableColumns(db: DatabaseSync, table: string): string[] | undefined {
-  const columns = rows(db, `PRAGMA table_info(${quote(table)})`);
-  return columns.length === 0
-    ? undefined
-    : columns.map((column) => text(column.name, `${table} column name`));
 }
 
 function assertIntegrity(db: DatabaseSync, label: string): void {
@@ -294,26 +412,6 @@ function assertIntegrity(db: DatabaseSync, label: string): void {
   }
 }
 
-function snapshot(db: DatabaseSync): Snapshot {
-  const schema = rows(
-    db,
-    "SELECT type, name, tbl_name, sql FROM sqlite_master ORDER BY type, name",
-  );
-  const tables: Record<string, readonly Row[]> = {};
-  for (const entry of schema) {
-    if (
-      entry.type === "table" &&
-      typeof entry.name === "string" &&
-      !entry.name.startsWith("sqlite_")
-    ) {
-      tables[entry.name] = rows(db, `SELECT * FROM ${quote(entry.name)}`).sort(
-        byJson,
-      );
-    }
-  }
-  return { schema, tables };
-}
-
 function needles(options: EvaluationOptions): readonly Needle[] {
   return [
     { identity: options.oldThing, kind: "oldThing", label: "old thing ID" },
@@ -323,188 +421,212 @@ function needles(options: EvaluationOptions): readonly Needle[] {
   ];
 }
 
-function contains(
-  value: SQLOutputValue | undefined,
-  needle: Needle,
-  field: string,
-): boolean {
-  if (value instanceof Uint8Array) {
-    throw new Error(
-      `${field} uses an unsupported binary reference representation`,
-    );
-  }
-  return typeof value === "string" && value.includes(needle.identity);
-}
-
-function scanReferences(
+function matchingRows(
   db: DatabaseSync,
   table: string,
-  options: EvaluationOptions,
-  allowed: ReferenceAllowed,
-): number {
-  const columns = requireColumns(db, table, [], false);
-  const found = rows(db, `SELECT * FROM ${quote(table)}`);
-  for (const row of found) {
-    for (const column of columns) {
-      for (const needle of needles(options)) {
-        const field = `${table}.${column}`;
-        if (
-          contains(row[column], needle, field) &&
-          !allowed({ column, needle, row })
-        ) {
-          throw new Error(`unexpected ${needle.label} reference at ${field}`);
-        }
-      }
-    }
-  }
-  return found.length;
+  selected: readonly string[],
+  scanned: readonly string[],
+  needle: Needle,
+): Row[] {
+  const where = scanned
+    .map((column) => `CAST(${quote(column)} AS TEXT) LIKE ?`)
+    .join(" OR ");
+  return selectRows(
+    db,
+    table,
+    selected,
+    `WHERE ${where}`,
+    scanned.map(() => like(needle.identity)),
+  );
 }
 
-const noReferences: ReferenceAllowed = () => false;
-
-function thingReferences(options: EvaluationOptions): ReferenceAllowed {
-  return ({ column, needle, row }) => {
-    const oldRow = row.thing === options.oldThing;
-    const newRow = row.thing === options.newThing;
-    if (needle.kind === "oldThing") {
-      return oldRow && column === "thing";
-    }
-    if (needle.kind === "newThing") {
-      return newRow && column === "thing";
-    }
-    const identityColumns = ["kind", "madeBy", "madeByKey", "view"];
-    if (needle.kind === "oldPlugin") {
-      return oldRow && identityColumns.includes(column);
-    }
-    return newRow && identityColumns.includes(column);
-  };
-}
-
-function placeReferences(options: EvaluationOptions): ReferenceAllowed {
-  return ({ column, needle, row }) => {
-    const oldRow = row.thing === options.oldThing;
-    const newRow = row.thing === options.newThing;
-    if (needle.kind === "oldThing") {
-      return oldRow && column === "thing";
-    }
-    if (needle.kind === "newThing") {
-      return newRow && column === "thing";
-    }
-    if (needle.kind === "oldPlugin") {
-      return oldRow && column === "kind";
-    }
-    return newRow && column === "kind";
-  };
-}
-
-function formReferences(): ReferenceAllowed {
-  return ({ column, needle, row }) => {
-    if (needle.kind === "oldThing" || needle.kind === "newThing") {
-      return false;
-    }
-    const identityColumns = ["kind", "ticks"];
-    if (needle.kind === "oldPlugin") {
-      return row.kind === OLD_KIND && identityColumns.includes(column);
-    }
-    return row.kind === NEW_KIND && identityColumns.includes(column);
-  };
-}
-
-function documentReferences(options: EvaluationOptions): ReferenceAllowed {
-  return ({ column, needle, row }) => {
-    const oldRow =
-      row.key === options.oldThing &&
-      row.owner === OLD_VALUE &&
-      row.kind === OLD_VALUE;
-    const newRow =
-      row.key === options.newThing &&
-      row.owner === NEW_VALUE &&
-      row.kind === NEW_VALUE;
-    if (needle.kind === "oldThing") {
-      return oldRow && column === "key";
-    }
-    if (needle.kind === "newThing") {
-      return newRow && column === "key";
-    }
-    const identityColumns = ["host", "kind", "meta", "owner"];
-    if (needle.kind === "oldPlugin") {
-      return oldRow && identityColumns.includes(column);
-    }
-    return newRow && identityColumns.includes(column);
-  };
-}
-
-function assertNoPendingWrites(
+function assertIdentityReferences(
   db: DatabaseSync,
   options: EvaluationOptions,
+  phase: Phase,
 ): void {
-  for (const row of rows(db, "SELECT seq, writes FROM chord_outbox")) {
-    for (const needle of needles(options)) {
-      if (contains(row.writes, needle, "chord_outbox.writes")) {
+  for (const needle of needles(options)) {
+    for (const row of matchingRows(
+      db,
+      THINGS,
+      ["thing", "kind", "madeByKey"],
+      ["thing", "kind", "madeByKey", "view"],
+      needle,
+    )) {
+      const oldNeedle =
+        needle.kind === "oldThing" || needle.kind === "oldPlugin";
+      const allowed = phase === "before" || !oldNeedle;
+      const expected =
+        needle.kind === "oldThing" || needle.kind === "oldPlugin"
+          ? options.oldThing
+          : options.newThing;
+      if (!allowed || row.thing !== expected) {
+        throw new Error(`unexpected ${needle.label} reference at ${THINGS}`);
+      }
+    }
+    for (const row of matchingRows(
+      db,
+      PLACES,
+      ["thing", "workspace", "kind"],
+      ["thing", "kind"],
+      needle,
+    )) {
+      const oldNeedle =
+        needle.kind === "oldThing" || needle.kind === "oldPlugin";
+      const allowed = phase === "before" || !oldNeedle;
+      const expected =
+        needle.kind === "oldThing" || needle.kind === "oldPlugin"
+          ? options.oldThing
+          : options.newThing;
+      if (!allowed || row.thing !== expected) {
+        throw new Error(`unexpected ${needle.label} reference at ${PLACES}`);
+      }
+    }
+    for (const row of matchingRows(
+      db,
+      KIND_FORMS,
+      ["kind"],
+      ["kind", "fingerprint", "ticks"],
+      needle,
+    )) {
+      const oldNeedle =
+        needle.kind === "oldThing" || needle.kind === "oldPlugin";
+      const expected = oldNeedle ? OLD_KIND : NEW_KIND;
+      const allowed =
+        (phase === "before" || !oldNeedle) &&
+        needle.kind !== "oldThing" &&
+        needle.kind !== "newThing" &&
+        row.kind === expected;
+      if (!allowed) {
         throw new Error(
-          `pending ${needle.label} write at seq ${String(row.seq)}`,
+          `unexpected ${needle.label} reference at ${KIND_FORMS}`,
+        );
+      }
+    }
+    for (const row of matchingRows(
+      db,
+      "chord_documents",
+      ["id", "owner", "namespace", "kind", "key", "retired_at"],
+      ["owner", "namespace", "kind", "key"],
+      needle,
+    )) {
+      const oldNeedle =
+        needle.kind === "oldThing" || needle.kind === "oldPlugin";
+      const expectedThing = oldNeedle ? options.oldThing : options.newThing;
+      const expectedValue = oldNeedle ? OLD_VALUE : NEW_VALUE;
+      const retirementMatches =
+        phase === "before"
+          ? oldNeedle
+            ? row.retired_at === null
+            : row.retired_at === null
+          : oldNeedle
+            ? row.retired_at !== null
+            : row.retired_at === null;
+      if (
+        row.key !== expectedThing ||
+        row.owner !== expectedValue ||
+        row.kind !== expectedValue ||
+        !retirementMatches
+      ) {
+        throw new Error(
+          `unexpected ${needle.label} reference at chord_documents`,
         );
       }
     }
   }
 }
 
-function optionalReferenceInventory(
+function readReferenceMetadata(
   db: DatabaseSync,
   options: EvaluationOptions,
-): Record<string, ReferenceTableReport> {
-  const inventory: Record<string, ReferenceTableReport> = {};
-  const roleColumns = tableColumns(db, ROLES);
-  if (roleColumns !== undefined) {
-    const count = scanReferences(db, ROLES, options, noReferences);
-    inventory[ROLES] = { columns: roleColumns, rows: count };
-  }
-  const stateColumns = tableColumns(db, PLUGIN_STATE);
-  if (stateColumns !== undefined) {
-    requireColumns(db, PLUGIN_STATE, ["source", "boundary"], false);
-    const found = rows(db, `SELECT * FROM ${quote(PLUGIN_STATE)}`);
-    const identityNeedles = needles(options);
-    const oldNeedle = identityNeedles.find(
-      (needle) => needle.kind === "oldPlugin",
-    )!;
-    const newNeedle = identityNeedles.find(
-      (needle) => needle.kind === "newPlugin",
-    )!;
-    let oldRows = 0;
-    let newRows = 0;
-    for (const row of found) {
-      for (const column of stateColumns) {
-        for (const needle of identityNeedles) {
-          const field = `${PLUGIN_STATE}.${column}`;
-          if (
-            (needle.kind === "oldThing" || needle.kind === "newThing") &&
-            contains(row[column], needle, field)
-          ) {
-            throw new Error(`unexpected ${needle.label} reference at ${field}`);
-          }
-        }
+  columns: Readonly<Record<string, readonly string[]>>,
+): Pick<
+  ReviewedSnapshot,
+  | "chordTableReferences"
+  | "outboxReferences"
+  | "pluginStateSources"
+  | "roleReferences"
+> {
+  for (const needle of needles(options)) {
+    const chordTable = matchingRows(
+      db,
+      "chord_tables",
+      ["name"],
+      ["name", "definition"],
+      needle,
+    )[0];
+    if (chordTable !== undefined) {
+      throw new Error(`unexpected ${needle.label} reference at chord_tables`);
+    }
+    const pending = one(
+      db,
+      "SELECT seq FROM chord_outbox WHERE CAST(writes AS TEXT) LIKE ? LIMIT 1",
+      like(needle.identity),
+    );
+    if (pending !== undefined) {
+      throw new Error(
+        `pending ${needle.label} write at seq ${String(pending.seq)}`,
+      );
+    }
+    if (columns[ROLES] !== undefined) {
+      const role = matchingRows(
+        db,
+        ROLES,
+        ["at", "partyKey"],
+        ROLE_REFERENCE_COLUMNS,
+        needle,
+      )[0];
+      if (role !== undefined) {
+        throw new Error(`unexpected ${needle.label} reference at ${ROLES}`);
       }
-      const hasOld = stateColumns.some((column) =>
-        contains(row[column], oldNeedle, `${PLUGIN_STATE}.${column}`),
+    }
+  }
+
+  const pluginStateSources: Row[] = [];
+  if (columns[PLUGIN_STATE] !== undefined) {
+    const matches = new Map<string, { new: boolean; old: boolean }>();
+    for (const needle of needles(options)) {
+      const found = matchingRows(
+        db,
+        PLUGIN_STATE,
+        ["source"],
+        PLUGIN_STATE_REFERENCE_COLUMNS,
+        needle,
       );
-      const hasNew = stateColumns.some((column) =>
-        contains(row[column], newNeedle, `${PLUGIN_STATE}.${column}`),
-      );
-      if (!hasOld && !hasNew) {
+      if (needle.kind === "oldThing" || needle.kind === "newThing") {
+        if (found.length > 0) {
+          throw new Error(
+            `unexpected ${needle.label} reference at ${PLUGIN_STATE}`,
+          );
+        }
         continue;
       }
-      if (hasOld && hasNew) {
+      for (const row of found) {
+        const source = text(row.source, `${PLUGIN_STATE}.source`);
+        const current = matches.get(source) ?? { new: false, old: false };
+        if (needle.kind === "oldPlugin") {
+          current.old = true;
+        } else {
+          current.new = true;
+        }
+        matches.set(source, current);
+      }
+    }
+    let oldRows = 0;
+    let newRows = 0;
+    for (const [source, match] of matches) {
+      if (match.old && match.new) {
         throw new Error(
           `mixed old and new plugin-state reference at ${PLUGIN_STATE}`,
         );
       }
-      const plugin = hasOld ? OLD_PLUGIN : NEW_PLUGIN;
-      if (!text(row.source, `${PLUGIN_STATE}.source`).includes(plugin)) {
+      const plugin = match.old ? OLD_PLUGIN : NEW_PLUGIN;
+      if (!source.includes(plugin)) {
         throw new Error(
           `unexpected plugin-state reference outside source at ${PLUGIN_STATE}`,
         );
       }
-      if (hasOld) {
+      if (match.old) {
         oldRows += 1;
       } else {
         newRows += 1;
@@ -512,24 +634,105 @@ function optionalReferenceInventory(
       if (oldRows > 1 || newRows > 1) {
         throw new Error(`additional plugin-state identity at ${PLUGIN_STATE}`);
       }
+      pluginStateSources.push({ source });
     }
-    inventory[PLUGIN_STATE] = { columns: stateColumns, rows: found.length };
+    pluginStateSources.sort(byJson);
   }
-  return inventory;
+  return {
+    chordTableReferences: [],
+    outboxReferences: [],
+    pluginStateSources,
+    roleReferences: [],
+  };
 }
 
-function assertReferenceInventory(
+function readReviewedSnapshot(
   db: DatabaseSync,
   options: EvaluationOptions,
-): Record<string, ReferenceTableReport> {
-  scanReferences(db, THINGS, options, thingReferences(options));
-  scanReferences(db, PLACES, options, placeReferences(options));
-  scanReferences(db, KIND_FORMS, options, formReferences());
-  scanReferences(db, "chord_documents", options, documentReferences(options));
-  scanReferences(db, "chord_revisions", options, noReferences);
-  scanReferences(db, "chord_tables", options, noReferences);
-  assertNoPendingWrites(db, options);
-  return optionalReferenceInventory(db, options);
+  documentIds?: readonly number[],
+): ReviewedSnapshot {
+  const columns: Record<string, readonly string[]> = {};
+  for (const [table, required] of Object.entries(REQUIRED_COLUMNS)) {
+    columns[table] = requireColumns(db, table, required);
+  }
+  for (const [table, required] of Object.entries(OPTIONAL_COLUMNS)) {
+    if (tableColumns(db, table).length > 0) {
+      columns[table] = requireColumns(db, table, required);
+    }
+  }
+  const identities = [options.oldThing, options.newThing];
+  const things = selectRows(
+    db,
+    THINGS,
+    THING_COLUMNS,
+    `WHERE thing IN (${placeholders(identities)}) ORDER BY thing`,
+    identities,
+  );
+  const places = selectRows(
+    db,
+    PLACES,
+    PLACE_COLUMNS,
+    `WHERE thing IN (${placeholders(identities)}) ORDER BY thing`,
+    identities,
+  );
+  const kindForms = selectRows(
+    db,
+    KIND_FORMS,
+    FORM_COLUMNS,
+    `WHERE kind IN (${placeholders([OLD_KIND, NEW_KIND])}) ORDER BY kind`,
+    [OLD_KIND, NEW_KIND],
+  );
+  const documents = selectRows(
+    db,
+    "chord_documents",
+    DOCUMENT_COLUMNS,
+    `WHERE key IN (${placeholders(identities)}) ORDER BY key, created_at, id`,
+    identities,
+  );
+  const ids =
+    documentIds ??
+    documents.map((document) => integer(document.id, "document id"));
+  const revisions =
+    ids.length === 0
+      ? []
+      : selectRows(
+          db,
+          "chord_revisions",
+          REVISION_COLUMNS,
+          `WHERE document_id IN (${placeholders(ids)}) ORDER BY document_id, seq`,
+          ids,
+        );
+  const metadata = readReferenceMetadata(db, options, columns);
+  return {
+    chordMeta: selectRows(
+      db,
+      "chord_meta",
+      REQUIRED_COLUMNS.chord_meta,
+      "WHERE singleton = 1",
+    ),
+    chordSchema: selectRows(
+      db,
+      "chord_store_schema",
+      REQUIRED_COLUMNS.chord_store_schema,
+    ),
+    chordTableReferences: metadata.chordTableReferences,
+    columns,
+    documents,
+    kindForms,
+    outboxReferences: metadata.outboxReferences,
+    places,
+    pluginStateSources: metadata.pluginStateSources,
+    revisions,
+    roleReferences: metadata.roleReferences,
+    schema: selectRows(
+      db,
+      "sqlite_master",
+      ["type", "name", "tbl_name", "sql"],
+      `WHERE tbl_name IN (${placeholders(REVIEWED_TABLES)}) ORDER BY type, name`,
+      REVIEWED_TABLES,
+    ),
+    things,
+  };
 }
 
 function pairOf(
@@ -542,21 +745,12 @@ function pairOf(
   } catch (error) {
     throw new Error(`${label} revision is not JSON`, { cause: error });
   }
-  if (typeof stored !== "object" || stored === null || Array.isArray(stored)) {
-    throw new Error(`${label} revision is not an object`);
-  }
-  const envelope = stored as Record<string, unknown>;
-  if (Object.keys(envelope).sort().join(",") !== "value") {
-    throw new Error(`${label} revision has unexpected envelope fields`);
-  }
-  const value = envelope.value;
-  if (typeof value !== "object" || value === null || Array.isArray(value)) {
-    throw new Error(`${label} revision has no value object`);
-  }
-  const pair = value as Record<string, unknown>;
-  if (Object.keys(pair).sort().join(",") !== "backgroundKiB,blockingKiB") {
-    throw new Error(`${label} revision has unexpected threshold fields`);
-  }
+  const envelope = exactObject(stored, ["value"], `${label} revision envelope`);
+  const pair = exactObject(
+    envelope.value,
+    ["backgroundKiB", "blockingKiB"],
+    `${label} threshold pair`,
+  );
   const { backgroundKiB, blockingKiB } = pair;
   if (
     typeof backgroundKiB !== "number" ||
@@ -574,6 +768,108 @@ function pairOf(
   return { backgroundKiB, blockingKiB };
 }
 
+function exactObject(
+  value: unknown,
+  keys: readonly string[],
+  label: string,
+): Record<string, unknown> {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    throw new Error(`${label} is not an object`);
+  }
+  const record = value as Record<string, unknown>;
+  const actual = Object.keys(record).sort();
+  const expected = [...keys].sort();
+  if (!isDeepStrictEqual(actual, expected)) {
+    throw new Error(`${label} has unexpected fields`);
+  }
+  return record;
+}
+
+function exactInteger(value: unknown, label: string): number {
+  if (typeof value !== "number" || !Number.isSafeInteger(value)) {
+    throw new Error(`${label} is not a safe integer`);
+  }
+  return value;
+}
+
+function validatePartyReach(value: unknown, label: string): void {
+  const reach = exactObject(value, ["rung", "roles"], label);
+  if (
+    typeof reach.rung !== "string" ||
+    !RUNGS.includes(reach.rung as (typeof RUNGS)[number])
+  ) {
+    throw new Error(`${label}.rung is invalid`);
+  }
+  if (
+    !Array.isArray(reach.roles) ||
+    reach.roles.some((role) => typeof role !== "string")
+  ) {
+    throw new Error(`${label}.roles is invalid`);
+  }
+}
+
+function validateReach(value: unknown, label: string): void {
+  const reach = exactObject(value, ["people", "agents"], label);
+  validatePartyReach(reach.people, `${label}.people`);
+  validatePartyReach(reach.agents, `${label}.agents`);
+}
+
+function validateRecordedTicks(value: unknown, label: string): void {
+  const recorded = exactObject(
+    value,
+    ["version", "ticks", "override", "placeAtLeast"],
+    label,
+  );
+  if (exactInteger(recorded.version, `${label}.version`) !== 1) {
+    throw new Error(`${label}.version is unsupported`);
+  }
+  if (typeof recorded.override !== "boolean") {
+    throw new Error(`${label}.override is not boolean`);
+  }
+  if (recorded.placeAtLeast !== null) {
+    const place = exactObject(
+      recorded.placeAtLeast,
+      ["people", "agents"],
+      `${label}.placeAtLeast`,
+    );
+    for (const party of ["people", "agents"] as const) {
+      if (
+        typeof place[party] !== "string" ||
+        !RUNGS.includes(place[party] as (typeof RUNGS)[number])
+      ) {
+        throw new Error(`${label}.placeAtLeast.${party} is invalid`);
+      }
+    }
+  }
+  if (!Array.isArray(recorded.ticks)) {
+    throw new Error(`${label}.ticks is not an array`);
+  }
+  for (const [index, value] of recorded.ticks.entries()) {
+    const tickLabel = `${label}.ticks[${index}]`;
+    const tick = exactObject(
+      value,
+      ["name", "for", "atLeast", "here", "gives"],
+      tickLabel,
+    );
+    if (typeof tick.name !== "string" || tick.name.length === 0) {
+      throw new Error(`${tickLabel}.name is invalid`);
+    }
+    if (tick.for !== "agents" && tick.for !== "people" && tick.for !== "all") {
+      throw new Error(`${tickLabel}.for is invalid`);
+    }
+    if (typeof tick.here !== "boolean") {
+      throw new Error(`${tickLabel}.here is not boolean`);
+    }
+    if (
+      !Array.isArray(tick.gives) ||
+      tick.gives.some((give) => typeof give !== "string")
+    ) {
+      throw new Error(`${tickLabel}.gives is invalid`);
+    }
+    validateReach(tick.atLeast, `${tickLabel}.atLeast`);
+  }
+}
+
 function exactlyOne(found: readonly Row[], label: string): Row {
   if (found.length !== 1) {
     throw new Error(`expected exactly one ${label}, found ${found.length}`);
@@ -581,105 +877,85 @@ function exactlyOne(found: readonly Row[], label: string): Row {
   return found[0]!;
 }
 
-function readThing(
-  db: DatabaseSync,
-  id: string,
-  kind: string,
-  plugin: string,
-  label: string,
-): Row {
-  const thing = exactlyOne(
-    rows(db, `SELECT * FROM ${quote(THINGS)} WHERE thing = ?`, id),
-    `${label} thing`,
-  );
-  if (thing.kind !== kind || integer(thing.fixed, `${label} fixed`) !== 1) {
+function readThing(row: Row, kind: string, plugin: string, label: string): Row {
+  if (row.kind !== kind || integer(row.fixed, `${label} fixed`) !== 1) {
     throw new Error(
       `${label} thing kind or fixed value does not match the candidate`,
     );
   }
-  if (integer(thing.archivedAt, `${label} thing archivedAt`) !== 0) {
+  if (integer(row.archivedAt, `${label} thing archivedAt`) !== 0) {
     throw new Error(`${label} thing is archived`);
   }
-  if (thing.madeByKey !== `plugin/${plugin}`) {
+  if (row.madeByKey !== `plugin/${plugin}`) {
     throw new Error(`${label} thing maker does not match ${plugin}`);
   }
   let madeBy: unknown;
   try {
-    madeBy = JSON.parse(text(thing.madeBy, `${label} madeBy`));
+    madeBy = JSON.parse(text(row.madeBy, `${label} madeBy`));
   } catch (error) {
     throw new Error(`${label} madeBy is not JSON`, { cause: error });
   }
-  if (typeof madeBy !== "object" || madeBy === null || Array.isArray(madeBy)) {
-    throw new Error(`${label} madeBy is not an object`);
-  }
-  const maker = madeBy as Record<string, unknown>;
-  if (
-    Object.keys(maker).sort().join(",") !== "kind,plugin" ||
-    maker.kind !== "plugin" ||
-    maker.plugin !== plugin
-  ) {
+  const maker = exactObject(madeBy, ["kind", "plugin"], `${label} madeBy`);
+  if (maker.kind !== "plugin" || maker.plugin !== plugin) {
     throw new Error(`${label} madeBy does not match ${plugin}`);
   }
-  if (!text(thing.view, `${label} view`).includes(plugin)) {
-    throw new Error(`${label} view does not match ${plugin}`);
+  if (row.view !== "") {
+    throw new Error(`${label} view is not NO_VIEW`);
   }
-  if (text(thing.name, `${label} name`).length === 0) {
+  if (text(row.name, `${label} name`).length === 0) {
     throw new Error(`${label} display name is empty`);
   }
-  return thing;
+  if (integer(row.$v, `${label} thing row version`) !== 1) {
+    throw new Error(`${label} thing row version is unsupported`);
+  }
+  return row;
 }
 
 function readPlace(
-  db: DatabaseSync,
+  row: Row,
   options: EvaluationOptions,
-  id: string,
   kind: string,
   label: string,
 ): Row {
-  const place = exactlyOne(
-    rows(db, `SELECT * FROM ${quote(PLACES)} WHERE thing = ?`, id),
-    `${label} place`,
-  );
   if (
-    place.workspace !== options.rootWorkspace ||
-    place.kind !== kind ||
-    integer(place.archivedAt, `${label} place archivedAt`) !== 0
+    row.workspace !== options.rootWorkspace ||
+    row.kind !== kind ||
+    integer(row.archivedAt, `${label} place archivedAt`) !== 0 ||
+    integer(row.$v, `${label} place row version`) !== 1
   ) {
     throw new Error(`${label} place is not the expected active Root place`);
   }
-  return place;
+  return row;
 }
 
-function readForm(
-  db: DatabaseSync,
-  kind: string,
-  plugin: string,
-  label: string,
-): Row {
-  const form = exactlyOne(
-    rows(db, `SELECT * FROM ${quote(KIND_FORMS)} WHERE kind = ?`, kind),
-    `${label} kind form`,
-  );
-  integer(form.version, `${label} form version`);
-  text(form.fingerprint, `${label} form fingerprint`);
-  integer(form.ticks$v, `${label} form ticks version`);
-  integer(form.$v, `${label} form row version`);
+function readForm(row: Row, label: string): Row {
+  const version = integer(row.version, `${label} form version`);
+  const fingerprint = text(row.fingerprint, `${label} form fingerprint`);
+  if (
+    version === 0
+      ? fingerprint !== ""
+      : version < 1 || !/^[0-9a-f]{16}$/.test(fingerprint)
+  ) {
+    throw new Error(`${label} form summary version or fingerprint is invalid`);
+  }
+  if (
+    integer(row.ticks$v, `${label} form ticks version`) !== 1 ||
+    integer(row.$v, `${label} form row version`) !== 1
+  ) {
+    throw new Error(`${label} form version columns are unsupported`);
+  }
   let ticks: unknown;
   try {
-    ticks = JSON.parse(text(form.ticks, `${label} form ticks`));
+    ticks = JSON.parse(text(row.ticks, `${label} form ticks`));
   } catch (error) {
     throw new Error(`${label} form ticks are not JSON`, { cause: error });
   }
-  if (!JSON.stringify(ticks).includes(plugin)) {
-    throw new Error(
-      `${label} form ticks do not contain the expected plugin identity`,
-    );
-  }
-  return form;
+  validateRecordedTicks(ticks, `${label} recorded ticks`);
+  return row;
 }
 
 function readChain(
-  db: DatabaseSync,
+  reviewed: ReviewedSnapshot,
   options: EvaluationOptions,
   label: "new" | "old",
 ): ChainState {
@@ -687,11 +963,33 @@ function readChain(
   const kind = label === "old" ? OLD_KIND : NEW_KIND;
   const plugin = label === "old" ? OLD_PLUGIN : NEW_PLUGIN;
   const valueName = label === "old" ? OLD_VALUE : NEW_VALUE;
-  const thing = readThing(db, id, kind, plugin, label);
-  const place = readPlace(db, options, id, kind, label);
-  const form = readForm(db, kind, plugin, label);
+  const thing = readThing(
+    exactlyOne(
+      reviewed.things.filter((row) => row.thing === id),
+      `${label} thing`,
+    ),
+    kind,
+    plugin,
+    label,
+  );
+  const place = readPlace(
+    exactlyOne(
+      reviewed.places.filter((row) => row.thing === id),
+      `${label} place`,
+    ),
+    options,
+    kind,
+    label,
+  );
+  const form = readForm(
+    exactlyOne(
+      reviewed.kindForms.filter((row) => row.kind === kind),
+      `${label} kind form`,
+    ),
+    label,
+  );
   const document = exactlyOne(
-    rows(db, "SELECT * FROM chord_documents WHERE key = ?", id),
+    reviewed.documents.filter((row) => row.key === id),
     `${label} document identity`,
   );
   const documentId = integer(document.id, `${label} document id`);
@@ -699,10 +997,12 @@ function readChain(
     document.owner !== valueName ||
     document.namespace !== "chord" ||
     document.kind !== valueName ||
-    document.retired_at !== null
+    document.retired_at !== null ||
+    document.meta !== null ||
+    document.host !== null
   ) {
     throw new Error(
-      `${label} current document address or retirement state is unexpected`,
+      `${label} current document address, payload, or retirement state is unexpected`,
     );
   }
   const history = text(document.history, `${label} document history`);
@@ -714,21 +1014,15 @@ function readChain(
   }
   const version = integer(document.version, `${label} document version`);
   integer(document.created_at, `${label} document created_at`);
-  text(document.fingerprint, `${label} document fingerprint`);
-  if (document.meta !== null) {
-    try {
-      JSON.parse(text(document.meta, `${label} document meta`));
-    } catch (error) {
-      throw new Error(`${label} document meta is not JSON`, { cause: error });
-    }
+  if (
+    !/^[0-9a-f]{16}$/.test(
+      text(document.fingerprint, `${label} document fingerprint`),
+    )
+  ) {
+    throw new Error(`${label} document fingerprint is invalid`);
   }
-  if (document.host !== null) {
-    text(document.host, `${label} document host`);
-  }
-  const revisions = rows(
-    db,
-    "SELECT * FROM chord_revisions WHERE document_id = ? ORDER BY seq",
-    documentId,
+  const revisions = reviewed.revisions.filter(
+    (row) => row.document_id === documentId,
   );
   if (revisions.length !== 2) {
     throw new Error(
@@ -762,14 +1056,10 @@ function readChain(
 
 function readPlan(db: DatabaseSync, options: EvaluationOptions): Plan {
   assertOptions(options);
-  for (const [table, columns] of Object.entries(REQUIRED_COLUMNS)) {
-    requireColumns(db, table, columns, true);
-  }
   assertIntegrity(db, "store");
-  const schemaRow = exactlyOne(
-    rows(db, "SELECT * FROM chord_store_schema"),
-    "chord schema row",
-  );
+  const reviewed = readReviewedSnapshot(db, options);
+  assertIdentityReferences(db, options, "before");
+  const schemaRow = exactlyOne(reviewed.chordSchema, "chord schema row");
   if (
     schemaRow.singleton !== 1 ||
     schemaRow.version !== SUPPORTED_CHORD_SCHEMA
@@ -778,13 +1068,9 @@ function readPlan(db: DatabaseSync, options: EvaluationOptions): Plan {
       `unsupported chord schema version: ${String(schemaRow.version)}`,
     );
   }
-  exactlyOne(
-    rows(db, "SELECT * FROM chord_meta WHERE singleton = 1"),
-    "chord meta singleton",
-  );
-  const optionalReferences = assertReferenceInventory(db, options);
-  const old = readChain(db, options, "old");
-  const current = readChain(db, options, "new");
+  exactlyOne(reviewed.chordMeta, "chord meta singleton");
+  const old = readChain(reviewed, options, "old");
+  const current = readChain(reviewed, options, "new");
   if (old.documentId === current.documentId) {
     throw new Error("old and new document IDs must differ");
   }
@@ -795,19 +1081,32 @@ function readPlan(db: DatabaseSync, options: EvaluationOptions): Plan {
   if (!samePair(old.pair, current.pair)) {
     differences.push("pair");
   }
-  const chordTables = rows(db, "SELECT name FROM chord_tables").length;
+  const optionalReferences: Record<string, ReferenceTableReport> = {};
+  if (reviewed.columns[ROLES] !== undefined) {
+    optionalReferences[ROLES] = {
+      columns: reviewed.columns[ROLES],
+      reviewedRows: reviewed.roleReferences.length,
+    };
+  }
+  if (reviewed.columns[PLUGIN_STATE] !== undefined) {
+    optionalReferences[PLUGIN_STATE] = {
+      columns: reviewed.columns[PLUGIN_STATE],
+      reviewedRows: reviewed.pluginStateSources.length,
+    };
+  }
   return {
     differences,
     inventory: {
-      chordTables,
-      documents: 2,
-      kindForms: 2,
+      chordTableReferences: reviewed.chordTableReferences.length,
+      documents: reviewed.documents.length,
+      kindForms: reviewed.kindForms.length,
       optionalReferences,
-      revisions: 4,
-      things: 2,
+      revisions: reviewed.revisions.length,
+      things: reviewed.things.length,
     },
     new: current,
     old,
+    reviewed,
   };
 }
 
@@ -826,12 +1125,13 @@ function publicChain(chain: ChainState): ChainReport {
 
 function publicPreflight(plan: Plan): PreflightReport {
   return {
+    comparison: "reviewed-logical-snapshot",
     differences: plan.differences,
     inventory: plan.inventory,
     migrationAllowed: plan.differences.length === 0,
     new: publicChain(plan.new),
     old: publicChain(plan.old),
-    referenceInventory: "explicit-allowlist",
+    referenceInventory: "targeted-column-allowlist",
     scope: "disposable-server-store-only",
     status: "preflight-ok",
   };
@@ -845,18 +1145,21 @@ function requireEqualPlan(plan: Plan): void {
   }
 }
 
+export function preflightDatabase(
+  db: DatabaseSync,
+  options: EvaluationOptions,
+): PreflightReport {
+  return publicPreflight(readPlan(db, options));
+}
+
 export function preflightStore(options: EvaluationOptions): PreflightReport {
   assertOptions(options);
   const db = openReadOnly(options.store, "store");
   try {
-    return publicPreflight(readPlan(db, options));
+    return preflightDatabase(db, options);
   } finally {
     db.close();
   }
-}
-
-function verifiedBackup(db: DatabaseSync, options: EvaluationOptions): Plan {
-  return readPlan(db, options);
 }
 
 export function verifyBackup(options: BackupOptions): PreflightReport {
@@ -865,7 +1168,7 @@ export function verifyBackup(options: BackupOptions): PreflightReport {
   existingPath(options.store, "store");
   const db = openReadOnly(options.backup, "backup");
   try {
-    return publicPreflight(verifiedBackup(db, options));
+    return publicPreflight(readPlan(db, options));
   } finally {
     db.close();
   }
@@ -877,9 +1180,9 @@ export function verifyBackupPair(options: BackupOptions): PreflightReport {
   const store = openReadOnly(options.store, "store");
   const backup = openReadOnly(options.backup, "backup");
   try {
-    const storePlan = verifiedBackup(store, options);
-    const backupPlan = verifiedBackup(backup, options);
-    if (!isDeepStrictEqual(snapshot(store), snapshot(backup))) {
+    const storePlan = readPlan(store, options);
+    const backupPlan = readPlan(backup, options);
+    if (!isDeepStrictEqual(storePlan.reviewed, backupPlan.reviewed)) {
       throw new Error(
         "backup does not exactly match the reviewed source snapshot",
       );
@@ -910,15 +1213,16 @@ export async function createBackup(
   }
   const source = openReadOnly(options.store, "store");
   try {
-    const plan = verifiedBackup(source, options);
-    const before = snapshot(source);
+    const plan = readPlan(source, options);
     await sqliteBackup(source, destination);
     const restored = openReadOnly(destination, "backup");
     try {
-      verifiedBackup(restored, options);
+      const restoredPlan = readPlan(restored, options);
       assertIntegrity(restored, "backup");
-      if (!isDeepStrictEqual(before, snapshot(restored))) {
-        throw new Error("new backup does not match the source snapshot");
+      if (!isDeepStrictEqual(plan.reviewed, restoredPlan.reviewed)) {
+        throw new Error(
+          "new backup does not match the reviewed source snapshot",
+        );
       }
     } finally {
       restored.close();
@@ -929,43 +1233,50 @@ export async function createBackup(
   }
 }
 
-function cloneSnapshot(before: Snapshot): {
-  schema: Row[];
-  tables: Record<string, Row[]>;
-} {
+const cloneRows = (found: readonly Row[]): Row[] =>
+  found.map((row) => ({ ...row }));
+
+function cloneReviewed(before: ReviewedSnapshot): MutableReviewedSnapshot {
   return {
-    schema: before.schema.map((row) => ({ ...row })),
-    tables: Object.fromEntries(
-      Object.entries(before.tables).map(([table, found]) => [
+    chordMeta: cloneRows(before.chordMeta),
+    chordSchema: cloneRows(before.chordSchema),
+    chordTableReferences: cloneRows(before.chordTableReferences),
+    columns: Object.fromEntries(
+      Object.entries(before.columns).map(([table, columns]) => [
         table,
-        found.map((row) => ({ ...row })),
+        [...columns],
       ]),
     ),
+    documents: cloneRows(before.documents),
+    kindForms: cloneRows(before.kindForms),
+    outboxReferences: cloneRows(before.outboxReferences),
+    places: cloneRows(before.places),
+    pluginStateSources: cloneRows(before.pluginStateSources),
+    revisions: cloneRows(before.revisions),
+    roleReferences: cloneRows(before.roleReferences),
+    schema: cloneRows(before.schema),
+    things: cloneRows(before.things),
   };
 }
 
-function retirementSequence(before: Snapshot, plan: Plan): number | null {
+function retirementSequence(
+  db: DatabaseSync,
+  before: ReviewedSnapshot,
+  plan: Plan,
+): number | null {
   if (plan.old.history === "none") {
     return null;
   }
-  const meta = exactlyOne(
-    before.tables.chord_meta ?? [],
-    "chord meta singleton",
-  );
+  const meta = exactlyOne(before.chordMeta, "chord meta singleton");
   let floor = integer(meta.last_seq, "chord_meta.last_seq");
-  for (const revision of before.tables.chord_revisions ?? []) {
-    floor = Math.max(floor, integer(revision.seq, "revision seq"));
-  }
-  for (const document of before.tables.chord_documents ?? []) {
-    floor = Math.max(
-      floor,
-      integer(document.created_at, "document created_at"),
-    );
-    if (document.retired_at !== null) {
-      floor = Math.max(
-        floor,
-        integer(document.retired_at, "document retired_at"),
-      );
+  const maxima = [
+    one(db, "SELECT MAX(seq) AS seq FROM chord_revisions")?.seq,
+    one(db, "SELECT MAX(created_at) AS seq FROM chord_documents")?.seq,
+    one(db, "SELECT MAX(retired_at) AS seq FROM chord_documents")?.seq,
+  ];
+  for (const value of maxima) {
+    if (value !== null && value !== undefined) {
+      floor = Math.max(floor, integer(value, "sequence maximum"));
     }
   }
   const sequence = floor + 1;
@@ -976,21 +1287,21 @@ function retirementSequence(before: Snapshot, plan: Plan): number | null {
 }
 
 function expectedAfter(
-  before: Snapshot,
+  before: ReviewedSnapshot,
   plan: Plan,
   sequence: number | null,
-): Snapshot {
-  const expected = cloneSnapshot(before);
-  expected.tables[THINGS] = (expected.tables[THINGS] ?? []).filter(
+): ReviewedSnapshot {
+  const expected = cloneReviewed(before);
+  expected.things = expected.things.filter(
     (row) => row.thing !== plan.old.thingId,
   );
-  expected.tables[PLACES] = (expected.tables[PLACES] ?? []).filter(
+  expected.places = expected.places.filter(
     (row) => row.thing !== plan.old.thingId,
   );
-  expected.tables[KIND_FORMS] = (expected.tables[KIND_FORMS] ?? []).filter(
+  expected.kindForms = expected.kindForms.filter(
     (row) => row.kind !== OLD_KIND,
   );
-  expected.tables.chord_documents = (expected.tables.chord_documents ?? [])
+  expected.documents = expected.documents
     .filter(
       (row) => plan.old.history !== "none" || row.id !== plan.old.documentId,
     )
@@ -999,27 +1310,15 @@ function expectedAfter(
         ? { ...row, retired_at: sequence }
         : row,
     );
-  expected.tables.chord_revisions = (
-    expected.tables.chord_revisions ?? []
-  ).filter(
+  expected.revisions = expected.revisions.filter(
     (row) =>
       plan.old.history === "rewindable" ||
       row.document_id !== plan.old.documentId,
   );
   if (sequence !== null) {
-    expected.tables.chord_meta = (expected.tables.chord_meta ?? []).map(
-      (row) => (row.singleton === 1 ? { ...row, last_seq: sequence } : row),
+    expected.chordMeta = expected.chordMeta.map((row) =>
+      row.singleton === 1 ? { ...row, last_seq: sequence } : row,
     );
-  }
-  for (const table of [
-    THINGS,
-    PLACES,
-    KIND_FORMS,
-    "chord_documents",
-    "chord_revisions",
-    "chord_meta",
-  ]) {
-    expected.tables[table] = (expected.tables[table] ?? []).sort(byJson);
   }
   return expected;
 }
@@ -1102,6 +1401,11 @@ function applyMigration(
   }
 }
 
+const planDocumentIds = (plan: Plan): readonly number[] => [
+  plan.old.documentId,
+  plan.new.documentId,
+];
+
 export function migrateStore(options: BackupOptions): {
   readonly history: HistoryMode;
   readonly newThing: string;
@@ -1120,34 +1424,36 @@ export function migrateStore(options: BackupOptions): {
   }
   const backup = openReadOnly(options.backup, "backup");
   const db = new DatabaseSync(existingPath(options.store, "store"));
-  let before: Snapshot | undefined;
-  let backupBefore: Snapshot | undefined;
+  let before: ReviewedSnapshot | undefined;
+  let backupBefore: ReviewedSnapshot | undefined;
+  let ids: readonly number[] | undefined;
   let transaction = false;
   try {
     db.exec("PRAGMA foreign_keys = ON;");
     db.exec("BEGIN IMMEDIATE;");
     transaction = true;
-    before = snapshot(db);
-    backupBefore = snapshot(backup);
     const plan = readPlan(db, options);
-    verifiedBackup(backup, options);
+    const backupPlan = readPlan(backup, options);
     requireEqualPlan(plan);
+    before = plan.reviewed;
+    backupBefore = backupPlan.reviewed;
+    ids = planDocumentIds(plan);
     if (!isDeepStrictEqual(before, backupBefore)) {
       throw new Error(
-        "backup does not match the source inside the migration transaction",
+        "backup does not match the reviewed source inside the migration transaction",
       );
     }
-    const sequence = retirementSequence(before, plan);
+    const sequence = retirementSequence(db, before, plan);
     applyMigration(db, plan, sequence);
-    assertNoPendingWrites(db, options);
+    const after = readReviewedSnapshot(db, options, ids);
+    assertIdentityReferences(db, options, "after");
     assertIntegrity(db, "migrated copy");
-    const after = snapshot(db);
     if (!isDeepStrictEqual(after, expectedAfter(before, plan, sequence))) {
       throw new Error(
-        "migration changed rows outside the reviewed fixed-row policy",
+        "migration changed the reviewed snapshot outside the fixed-row policy",
       );
     }
-    if (!isDeepStrictEqual(snapshot(backup), backupBefore)) {
+    if (!isDeepStrictEqual(readPlan(backup, options).reviewed, backupBefore)) {
       throw new Error("backup changed during migration");
     }
     db.exec("COMMIT;");
@@ -1170,14 +1476,18 @@ export function migrateStore(options: BackupOptions): {
         });
       }
     }
-    if (before !== undefined && !isDeepStrictEqual(snapshot(db), before)) {
-      throw new Error("full-snapshot rollback verification failed", {
+    if (
+      before !== undefined &&
+      ids !== undefined &&
+      !isDeepStrictEqual(readReviewedSnapshot(db, options, ids), before)
+    ) {
+      throw new Error("reviewed-snapshot rollback verification failed", {
         cause: error,
       });
     }
     if (
       backupBefore !== undefined &&
-      !isDeepStrictEqual(snapshot(backup), backupBefore)
+      !isDeepStrictEqual(readPlan(backup, options).reviewed, backupBefore)
     ) {
       throw new Error("backup changed during failed migration", {
         cause: error,
@@ -1203,16 +1513,17 @@ export function postflightStore(options: BackupOptions): {
   const store = openReadOnly(options.store, "store");
   const backup = openReadOnly(options.backup, "backup");
   try {
-    const before = snapshot(backup);
-    const plan = verifiedBackup(backup, options);
+    const plan = readPlan(backup, options);
     requireEqualPlan(plan);
-    const sequence = retirementSequence(before, plan);
+    const before = plan.reviewed;
+    const ids = planDocumentIds(plan);
+    const sequence = retirementSequence(backup, before, plan);
+    const after = readReviewedSnapshot(store, options, ids);
+    assertIdentityReferences(store, options, "after");
     assertIntegrity(store, "postflight store");
-    assertReferenceInventory(store, options);
-    const after = snapshot(store);
     if (!isDeepStrictEqual(after, expectedAfter(before, plan, sequence))) {
       throw new Error(
-        "postflight state differs from the backup and documented history policy",
+        "postflight state differs from the reviewed backup and history policy",
       );
     }
     if (
@@ -1247,10 +1558,12 @@ export function postflightStore(options: BackupOptions): {
       "SELECT retired_at FROM chord_documents WHERE id = ?",
       plan.old.documentId,
     );
-    const oldRevisions = rows(
+    const oldRevisions = selectRows(
       store,
-      "SELECT seq FROM chord_revisions WHERE document_id = ?",
-      plan.old.documentId,
+      "chord_revisions",
+      ["seq"],
+      "WHERE document_id = ?",
+      [plan.old.documentId],
     );
     if (
       plan.old.history === "none" &&
@@ -1296,16 +1609,17 @@ export async function restoreCopy(options: RestoreOptions): Promise<{
   const backup = openReadOnly(options.backup, "backup");
   try {
     assertIntegrity(store, "store");
-    const plan = verifiedBackup(backup, options);
+    const plan = readPlan(backup, options);
     requireEqualPlan(plan);
-    const before = snapshot(backup);
     await sqliteBackup(backup, destination);
     const restored = openReadOnly(destination, "restored copy");
     try {
-      verifiedBackup(restored, options);
+      const restoredPlan = readPlan(restored, options);
       assertIntegrity(restored, "restored copy");
-      if (!isDeepStrictEqual(before, snapshot(restored))) {
-        throw new Error("restored copy does not match the verified backup");
+      if (!isDeepStrictEqual(plan.reviewed, restoredPlan.reviewed)) {
+        throw new Error(
+          "restored copy does not match the reviewed backup snapshot",
+        );
       }
     } finally {
       restored.close();

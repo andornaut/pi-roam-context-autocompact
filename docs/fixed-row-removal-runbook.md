@@ -13,18 +13,16 @@ The holds are explicit:
 
 The candidate targets only the operator-supplied server SQLite store at `COPY_STORE`, which must be a disposable copy. It does not discover stores. The `--disposable-copy` flag is an operator attestation, not proof that a path is disposable.
 
-Backups are server-store-only SQLite backups. They do not cover a whole Pi data directory, worker-private stores, credential stores, or other runtime state. No whole-Pi backup or restore coverage is claimed.
-
 The candidate requires:
 
 - Exactly one old and one new thing, place, current document, and kind form, with two revisions per document.
-- The expected old and new Context settings kinds, active Root places, and `fixed = 1` on both things.
-- Exactly the supplied old thing ID, new thing ID, and Root workspace ID, with no additional identities or references in the inventoried tables.
+- The expected old and new Context settings kinds, active Root places, empty `NO_VIEW` values, and `fixed = 1` on both things.
+- Exactly the supplied old thing ID, new thing ID, and Root workspace ID, with no additional identities or references in the inventoried columns.
 - Equal current threshold pairs and display names. Only the differing field names are reported as differences, and migration refuses them. There is no pair or name override.
 - No pending `chord_outbox` writes containing either plugin identity or either supplied thing ID.
-- A new, distinct, verified backup that exactly matches the source logical snapshot before migration.
+- A new, distinct backup that matches the reviewed logical snapshot before migration.
 
-The old document's stored `history` selects the policy. The new survivor thing, place, kind form, document, revisions, threshold pair, and display name must remain exactly equal at the logical row level.
+The old document's stored `history` selects the policy. The reviewed new survivor thing, place, kind form, document, revisions, threshold pair, and display name must remain exactly equal.
 
 | Old history  | Old document             | Old revisions |
 | ------------ | ------------------------ | ------------- |
@@ -34,18 +32,33 @@ The old document's stored `history` selects the policy. The new survivor thing, 
 
 The old thing, Root place, and kind form are deleted in every policy. For `latest` and `rewindable`, `chord_meta.last_seq` advances to the retirement sequence. Unsupported history, unexpected revision forms, unknown required-table columns, and unexpected references stop the candidate.
 
-## Reference and comparison boundaries
+## Source-checked compatibility limits
 
-The reference inventory is an explicit allowlist, not an all-table or all-column reference claim:
+The fixtures and checks follow the local Pi Roam source:
 
-- `pi.things.store:pi.things.things`, `pi.things.store:pi.things.places`, and `pi.things.store:pi.things.kind-forms`, including kind-form ticks.
-- `chord_tables`, `chord_documents`, `chord_revisions`, and relevant `chord_outbox.writes` payloads.
-- `pi.things.store:pi.things.roles` when present. Any supplied identity or thing ID there stops the candidate.
-- `pi.plugin-state.store:pi.plugin-state.source-records` when present. At most one old and one new plugin-source row are allowed, with no mixed identities or supplied thing IDs. These rows are preserved.
+- A making hook that returns no view stores `NO_VIEW`, the empty string. A nonempty view is outside this candidate.
+- `RecordedTicks` has exactly `version`, `ticks`, `override`, and `placeAtLeast`. It does not contain a plugin identity. Tick reaches are validated in their normalized people and agents forms.
+- Context thing-value documents use `{ "value": ... }` revision content and have null `meta` and `host`. Document fingerprints are 16 hexadecimal characters.
+- Physical columns follow Chord's generator, including each JSON column's `$v` column and the table row's `$v` column.
 
-Required core tables have exact reviewed column sets and chord schema version 4. Other tables are not reference-scanned. Backup correspondence and rollback verification do compare the complete logical SQLite snapshot, including schema objects and every user-table row, so unrelated rows must remain unchanged. Those full-snapshot comparisons are not represented as a full reference inventory.
+The originally requested two-revision rule remains a compatibility limit. Ordinary Context thing-value updates use `none` history and checkpoint to a new base, which keeps one current base rather than two. A real row with one revision is refused. The two-revision `none` and `latest` fixtures are synthetic policy cases, not evidence that ordinary Context stores have that state.
 
-Postflight proves the old thing, place, and kind form are absent and the old document and revisions match the selected history policy. It does not claim that old identities are absent from preserved plugin-state rows, retired history, excluded tables, or excluded columns.
+## Reference and reviewed-comparison boundaries
+
+The reference inventory and the reviewed logical snapshot use explicit table and column allowlists:
+
+- Targeted old and new rows are read from `pi.things.store:pi.things.things`, `pi.things.store:pi.things.places`, and `pi.things.store:pi.things.kind-forms` using their reviewed physical columns.
+- Documents and revision content are read only for the supplied thing IDs and document IDs. Unrelated document rows and unrelated revision content are not selected.
+- Reference matches use normalized identity keys and return identity columns only. Things use `thing`, `kind`, `madeByKey`, and `view`; documents use `owner`, `namespace`, `kind`, and `key`; roles use `at`, `partyKey`, `sourceKey`, and `byKey`. Role JSON payloads are not scanned.
+- Targeted document `meta` and `host` are read only to require their actual null shape. Unrelated document metadata is not scanned. `chord_tables` uses a restricted `name` or `definition` match and returns only `name`. Plugin-state matching uses only `source` and `boundary` and returns only `source`; requests, paths, and other payload columns are not scanned.
+- Relevant outbox detection runs a SQL `LIKE` restriction on the allowlisted `writes` column and returns only `seq`. Outbox payloads are not returned or compared.
+- Reviewed schema objects are limited to the named tables and their indexes or triggers. Chord schema and metadata rows, targeted rows, and aggregate sequence maxima are the only metadata compared or used for allocation.
+
+Unrelated tables and columns are not compared. Plugin-state comparison covers only relevant source identifiers, not complete rows. The reviewed logical snapshot is not a complete store snapshot and does not prove unrelated-row preservation.
+
+The backup command copies only the server SQLite store, but its correspondence check covers only the reviewed logical snapshot. It is not whole-store correspondence proof and not a whole-Pi backup. Whole-store or whole-Pi backup and rollback proof remains a separate operator prerequisite before any real execution. Database-wide `integrity_check` and `foreign_key_check` remain required, but they do not expand the reviewed comparison.
+
+Postflight proves the reviewed survivor rows are unchanged and the old rows match the selected history policy. It does not prove unrelated-row preservation or that old identities are absent from excluded tables, columns, plugin-state payloads, or retired history.
 
 ## Operator placeholders
 
@@ -76,7 +89,7 @@ node "$SCRIPT" preflight \
   --disposable-copy
 ```
 
-Require `migrationAllowed: true`, empty `differences`, both rows fixed, two revisions per row, and the expected inventory. If `differences` contains `name` or `pair`, stop. Owner choices and any public configure or rename step are separate later approvals.
+Require `migrationAllowed: true`, empty `differences`, both rows fixed, two revisions per row, and the expected reviewed inventory. If `differences` contains `name` or `pair`, stop. Owner choices and any public configure or rename step are separate later approvals.
 
 ### 2. Create the server-store-only backup
 
@@ -90,9 +103,9 @@ node "$SCRIPT" backup \
   --disposable-copy
 ```
 
-The source is opened read-only. The destination must be new and distinct. The command verifies the new backup against the source logical snapshot.
+The source is opened read-only. The destination must be new and distinct. The command compares the new backup only against the reviewed logical snapshot. Separate whole-store backup verification remains an operator prerequisite.
 
-### 3. Verify the backup and the exact pair
+### 3. Verify the backup and the reviewed pair
 
 ```bash
 node "$SCRIPT" verify-backup \
@@ -112,7 +125,7 @@ node "$SCRIPT" verify-backup-pair \
   --disposable-copy
 ```
 
-Both commands require the explicit store path and identities. The first verifies the backup's preflight, integrity, and foreign keys. The second also verifies the source and exact source/backup logical correspondence. Do not migrate a missing, stale, unrelated, or mismatched backup.
+Both commands require the explicit store path and identities. The first verifies the backup's preflight, integrity, and foreign keys. The second also verifies the source and exact reviewed source/backup correspondence. Do not migrate a missing, stale, unrelated, or reviewed-mismatched backup. These checks do not replace separate whole-store verification.
 
 ### 4. Migrate only the disposable copy
 
@@ -126,9 +139,9 @@ node "$SCRIPT" migrate \
   --disposable-copy
 ```
 
-Migration reverifies the pair before opening the copy for writes. It repeats preflight and correspondence checks inside one `BEGIN IMMEDIATE` transaction, applies only the documented policy, and compares the complete after-snapshot with the expected snapshot. It runs `integrity_check` and `foreign_key_check` before `COMMIT` and rolls back on every error.
+Migration reverifies the reviewed pair before opening the copy for writes. It repeats preflight and reviewed correspondence checks inside one `BEGIN IMMEDIATE` transaction, applies only exact targeted mutations, and compares the reviewed after-snapshot with the expected reviewed snapshot. It runs `integrity_check` and `foreign_key_check` before `COMMIT` and rolls back on every error.
 
-Do not retry automatically. A rerun after success must refuse safely. Any error requires review of the copy and verified backup before another decision.
+Rollback verification covers the reviewed logical snapshot only. Whole-store rollback proof remains a separate operator prerequisite. Do not retry automatically. A rerun after success must refuse safely.
 
 ### 5. Read-only postflight
 
@@ -142,9 +155,9 @@ node "$SCRIPT" postflight \
   --disposable-copy
 ```
 
-Postflight uses the original backup to prove the survivor and unrelated rows are unchanged, the old rows match the history policy, no relevant outbox row appeared, and integrity and foreign keys pass. It does not repair a mismatch.
+Postflight uses the original backup to prove the reviewed survivor rows are unchanged, the old rows match the history policy, no relevant outbox row appeared, and integrity and foreign keys pass. It does not repair a mismatch and does not prove unrelated-row preservation.
 
-### 6. Prove restoration on another disposable copy
+### 6. Prove reviewed restoration on another disposable copy
 
 ```bash
 node "$SCRIPT" restore \
@@ -164,10 +177,12 @@ node "$SCRIPT" preflight \
   --disposable-copy
 ```
 
-`restore` opens the store and backup read-only, creates a new distinct restored copy from the backup, and verifies its preflight, integrity, foreign keys, and exact backup correspondence. It does not replace, rename, quarantine, or delete any store. Replacing a store, handling SQLite sidecars, or restoring runtime state requires a separate explicitly approved procedure.
+`restore` opens the store and backup read-only, creates a new distinct restored copy from the backup, and verifies its preflight, integrity, foreign keys, and reviewed backup correspondence. It does not replace, rename, quarantine, or delete any store. It is not whole-store restore proof. Replacing a store, handling SQLite sidecars, or restoring runtime state requires a separate explicitly approved procedure.
 
 ## Evidence boundary
 
-The committed tests use synthetic UUIDs and temporary SQLite fixtures. The public `kindServer` check is synthetic evidence that the current plugin does not reseed a removed old kind through the public harness. It is not evidence of fixed-row internal SQL behavior or of a deployed runtime.
+The committed tests use synthetic UUIDs and temporary SQLite fixtures. Test-only full snapshots are used only on those synthetic fixtures to check fixture-level effects; the evaluator itself uses reviewed logical snapshots. An authorizer and SQL-shape regression denies an unrelated sentinel read and checks targeted revision and outbox queries.
+
+The public `kindServer` check is synthetic evidence that the current plugin does not reseed a removed old kind through public non-fixed removal. It is not evidence of fixed-row internal SQL behavior or of a deployed runtime.
 
 Main must record the exact-revision container results separately. ansible-ctrl must independently review and rehearse the exact artifacts. No synthetic result, rehearsal, or review recorded here approves real execution.
