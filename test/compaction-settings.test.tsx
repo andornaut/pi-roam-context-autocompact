@@ -2,22 +2,18 @@ import assert from "node:assert/strict";
 import { afterEach, it } from "node:test";
 
 import {
+  allow,
   BACKGROUND_CONTEXT as context,
   constant,
   deny,
   type KeptFrom,
-  listOf,
-  obj,
   ordered,
-  plugin,
-  Server,
-  str,
 } from "@earendil-works/pi-roam/v1";
 import {
   ListedProvider,
   ModelInfo,
-  ModelsRefreshedAt,
-  ProviderId,
+  type ModelsRefreshedAt,
+  type ProviderId,
   type ProviderRows,
   SessionModels,
 } from "@earendil-works/pi-roam/v1/providers";
@@ -46,6 +42,10 @@ import {
   CompactionSettingsKind,
   DEFAULT_COMPACTION_SETTINGS,
 } from "../contract.ts";
+// The testing register loads the provider's actual TypeScript remote declaration from node_modules.
+import {
+  ModelProviderModels,
+} from "../node_modules/@earendil-works/pi-roam/plugins/providers/own.ts";
 import { piRoamContextAutocompactPlugin } from "../plugin.ts";
 import web from "../web.tsx";
 
@@ -58,19 +58,6 @@ const NO_ROUTE = {
   replace: () => {},
 };
 
-// Mirror the provider remote's wire declaration so the real useSessionModels hold reads this stand-in.
-const ProviderModels = plugin("pi.providers").remote("model-provider-models", {
-  version: 1,
-  params: { provider: ProviderId },
-  hostAddress: () => Server(),
-  admission: obj({}),
-  state: {
-    providerName: str(),
-    refreshedAt: ModelsRefreshedAt,
-    defined: str(),
-    models: listOf(ModelInfo),
-  },
-});
 const ListedOrder = ordered(ListedProvider, {
   key: ["provider"],
   order: ["at"],
@@ -142,18 +129,21 @@ function catalogStandIns(state: CatalogState): StandIn[] {
           list: async () => [...rows],
           typed: async () => [],
         }),
-        state.kind === "unavailable"
-          ? {
-              admit: () => constant(deny("preview catalog unavailable")),
-            }
-          : undefined,
+        {
+          admit: () =>
+            constant(
+              state.kind === "unavailable"
+                ? deny("preview catalog unavailable")
+                : allow({}),
+            ),
+        },
       );
     },
   };
   const providers: StandIn = {
     serve: (host) => {
       host.serve(
-        ProviderModels,
+        ModelProviderModels,
         ({ provider }, _principal, _admitted, self) => {
           const index = rows.findIndex((row) => row.provider === provider);
           const row = rows[index];
@@ -168,6 +158,7 @@ function catalogStandIns(state: CatalogState): StandIn[] {
             models: models.list(self, "models").value,
           };
         },
+        { admit: () => constant(allow({})) },
       );
     },
   };
