@@ -141,23 +141,33 @@ beforeEach(async () => {
 
 afterEach(() => k?.close());
 
-it("defaults to 512 and 768 KiB and configures either field atomically", async () => {
+it("reads defaults and configures either field through public ticks at Editor", async () => {
   assert.ok(k);
   const ann = await k.person("Ann");
   const settings = await k.thingIn(k.pi, "Context autocompact");
-  await k.role(k.pi, settings, { kind: "person", person: ann.person }, "admin");
+  await k.role(
+    k.pi,
+    settings,
+    { kind: "person", person: ann.person },
+    "editor",
+  );
   await k.holding(ann, k.pi, settings, async (ref, ctx) => {
-    assert.equal(ref.backgroundKiB!.value, 512);
-    assert.equal(ref.blockingKiB!.value, 768);
-    assert.deepEqual(ref.overrides!.value, []);
+    const read = withTicks(ref, "read");
+    const edit = withTicks(ref, "edit");
+    assert.ok(read);
+    assert.ok(edit);
+    assert.equal(read.backgroundKiB.value, 512);
+    assert.equal(read.blockingKiB.value, 768);
+    assert.deepEqual(read.overrides.value, []);
 
-    await ref.configure!({ backgroundKiB: 256 }, ctx);
-    assert.equal(ref.backgroundKiB!.value, 256);
-    assert.equal(ref.blockingKiB!.value, 768);
+    await edit.configure({ backgroundKiB: 256 }, ctx);
+    assert.equal(read.backgroundKiB.value, 256);
+    assert.equal(read.blockingKiB.value, 768);
 
-    await ref.configure!({ blockingKiB: 1024 }, ctx);
-    assert.equal(ref.backgroundKiB!.value, 256);
-    assert.equal(ref.blockingKiB!.value, 1024);
+    await edit.configure({ blockingKiB: 1024 }, ctx);
+    assert.equal(read.backgroundKiB.value, 256);
+    assert.equal(read.blockingKiB.value, 1024);
+    assert.deepEqual(read.overrides.value, []);
   });
 });
 
@@ -410,7 +420,7 @@ it("accepts a version 1 holder without resetting current values or overrides", a
   });
 });
 
-it("gives a reader the values but no configure method", async () => {
+it("gives a Viewer all values through public read but no edit access", async () => {
   assert.ok(k);
   const bob = await k.person("Bob");
   const settings = await k.thingIn(k.pi, "Context autocompact");
@@ -421,8 +431,12 @@ it("gives a reader the values but no configure method", async () => {
     "viewer",
   );
   await k.holding(bob, k.pi, settings, async (ref) => {
-    assert.equal(ref.backgroundKiB!.value, 512);
-    assert.equal(ref.blockingKiB!.value, 768);
+    const read = withTicks(ref, "read");
+    assert.ok(read);
+    assert.equal(read.backgroundKiB.value, 512);
+    assert.equal(read.blockingKiB.value, 768);
+    assert.deepEqual(read.overrides.value, []);
+    assert.equal(withTicks(ref, "edit"), undefined);
     assert.equal(ref.configure, undefined);
   });
 });
