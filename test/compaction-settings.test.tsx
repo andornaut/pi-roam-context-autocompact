@@ -494,11 +494,18 @@ it("groups default and override field sets with the confirmed headings, icons an
     assert.ok(enableRow);
     assert.equal(enableRow.contains(overrideSwitch(index)), true);
     assert.equal(enableRow.contains(remove), false);
-    const label = within(enableRow).getByText("Enabled");
-    assert.equal(label.tagName, "LABEL");
+    assert.equal(enableRow.tagName, "UL");
     assert.equal(
-      overrideSwitch(index).getAttribute("aria-labelledby"),
-      label.id,
+      overrideSwitch(index).hasAttribute("data-commit-immediately"),
+      true,
+    );
+    const nativeLabel = enableRow.querySelector("label");
+    assert.ok(nativeLabel);
+    assert.equal(nativeLabel.contains(overrideSwitch(index)), true);
+    assert.equal(within(nativeLabel).getByText("Enabled").tagName, "SPAN");
+    assert.equal(
+      within(enableRow).getByRole("switch", { name: /Enabled/ }),
+      overrideSwitch(index),
     );
     assert.equal(
       row.querySelector("[data-override-header]")?.contains(remove),
@@ -535,30 +542,16 @@ it("groups default and override field sets with the confirmed headings, icons an
         Node.DOCUMENT_POSITION_FOLLOWING,
       Node.DOCUMENT_POSITION_FOLLOWING,
     );
-    const help = within(row).getByText(
+    const help = within(nativeLabel).getByText(
       "Disabled entries stay in the list but are not applied.",
     );
-    assert.ok(help.id);
-    assert.equal(
-      overrideSwitch(index)
-        .getAttribute("aria-describedby")
-        ?.split(" ")
-        .includes(help.id),
-      true,
-    );
-    assert.equal(enableRow.contains(help), false);
-    assert.equal(
-      enableRow.compareDocumentPosition(help) &
-        Node.DOCUMENT_POSITION_FOLLOWING,
-      Node.DOCUMENT_POSITION_FOLLOWING,
-    );
-    const enableField = enableRow.parentElement;
+    assert.equal(help.tagName, "SPAN");
+    assert.equal(nativeLabel.contains(help), true);
     const removeBlock = row.querySelector("[data-override-remove]");
-    assert.ok(enableField);
     assert.ok(removeBlock);
     assert.equal(removeBlock.contains(remove), true);
-    assert.equal(enableField.nextElementSibling, removeBlock);
-    assert.equal(enableField.parentElement, removeBlock.parentElement);
+    assert.equal(enableRow.nextElementSibling, removeBlock);
+    assert.equal(enableRow.parentElement, removeBlock.parentElement);
   }
   const separators = [
     ...document.querySelectorAll<HTMLElement>("[data-override-separator]"),

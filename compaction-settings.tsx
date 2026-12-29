@@ -9,14 +9,15 @@ import {
   Input,
   Separator,
   Stack,
-  Switch,
 } from "@earendil-works/elanor-react";
 import {
   type Access,
   AddIcon,
   DeleteIcon,
   ErrorLine,
+  RowList,
   RowNote,
+  SwitchRow,
   type ThingSettingsProps,
   useAction,
   useMessages,
@@ -284,49 +285,6 @@ function TextField({
         {...data}
       />
       <Field.Description id={descriptionId}>{description}</Field.Description>
-    </Field.Root>
-  );
-}
-
-/** One override's enable switch with a visible state label, committed on change rather than on blur. */
-function EnableSwitch({
-  checked,
-  data,
-  disabled,
-  onChange,
-}: {
-  readonly checked: boolean;
-  readonly data: Readonly<Record<`data-${string}`, string | undefined>>;
-  readonly disabled: boolean;
-  readonly onChange: (checked: boolean) => void;
-}) {
-  const { t } = useMessages(messages);
-  const id = useId();
-  const labelId = `${id}-label`;
-  return (
-    <Field.Root>
-      <Stack
-        direction="row"
-        gap="small"
-        align="center"
-        data-override-enable-row=""
-      >
-        <Switch.Root
-          id={id}
-          aria-labelledby={labelId}
-          checked={checked}
-          data-commit-immediately=""
-          disabled={disabled}
-          onCheckedChange={onChange}
-          {...data}
-        >
-          <Switch.Thumb />
-        </Switch.Root>
-        <Field.Label id={labelId} htmlFor={id}>
-          {t("enabledLabel")}
-        </Field.Label>
-      </Stack>
-      <Field.Description>{t("enabledHelp")}</Field.Description>
     </Field.Root>
   );
 }
@@ -611,12 +569,19 @@ function OverrideFieldset({
           matches={matches}
           settling={previewSettling}
         />
-        <EnableSwitch
-          checked={entry.enabled}
-          data={{ "data-override-enabled": String(index) }}
-          disabled={locked}
-          onChange={onEnabled}
-        />
+        <RowList data={{ "data-override-enable-row": "" }}>
+          <SwitchRow
+            checked={entry.enabled}
+            data={{
+              "data-commit-immediately": "",
+              "data-override-enabled": String(index),
+            }}
+            description={t("enabledHelp")}
+            disabled={locked}
+            label={t("enabledLabel")}
+            onChange={onEnabled}
+          />
+        </RowList>
         <div data-override-remove="">
           <Button
             type="button"
